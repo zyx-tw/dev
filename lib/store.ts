@@ -25,6 +25,7 @@ async function ownDir(id: string, create: boolean) {
     if ((await lstat(dir)).isDirectory()) return dir
   } catch {
     if (!create) return null
+    await mkdir(/* turbopackIgnore: true */ PAGES_DIR, { recursive: true })
     await mkdir(dir)
     return dir
   }

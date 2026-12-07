@@ -71,6 +71,14 @@ refused() {
 }
 refused put '{"id":"smoke-page","files":[{"name":"bad.png","content":"no!","base64":true}]}' "bad base64"
 probe /smoke-page/bad.png 404
+# A large binary file goes in as base64 and comes back byte for byte.
+big=$(mktemp)
+head -c 5000000 /dev/urandom >"$big"
+printf '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"put","arguments":{"id":"smoke-page","files":[{"name":"big.mp4","base64":true,"content":"%s"}]}}}' "$(base64 -w0 "$big")" >"$big.json"
+rpc -H "authorization: Bearer $token" --data-binary "@$big.json" | grep -q '"bytes\\": 5000000'
+cmp "$big" <(curl -s "$base/smoke-page/big.mp4")
+rm -f "$big" "$big.json"
+echo "put of 5 MB base64 ok"
 refused put '{"id":"smoke-page","files":[{"name":"page.json","content":"{}"}]}' "page.json"
 refused write '{"id":"mcp","source":"x"}' "id mcp"
 refused write "{\"id\":\"$(printf 'a%.0s' $(seq 65))\",\"source\":\"x\"}" "a 65 character id"

@@ -15,8 +15,8 @@ import {
   writeFiles,
 } from "@/lib/store"
 
-const BASE64 =
-  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+// Linear on purpose: a nested repeat overflows the stack on a few MB.
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 
 const SITE = process.env.PUBLIC_URL || "https://dev.zyx.tw"
 const TEXT = /\.(html|svg|json)$/
@@ -182,7 +182,7 @@ export function makeServer() {
         const bodies = files.map(({ name, content, base64 }) => {
           if (!base64) return { name, body: Buffer.from(content, "utf8") }
           const clean = content.replace(/\s+/g, "")
-          if (!BASE64.test(clean))
+          if (clean.length % 4 !== 0 || !BASE64.test(clean))
             throw new StoreError(`${name}: content is not valid base64.`)
           return { name, body: Buffer.from(clean, "base64") }
         })
