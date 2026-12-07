@@ -40,7 +40,7 @@ export async function GET(
         })
   }
 
-  const path = storedFile(id, file)
+  const path = await storedFile(id, file)
   if (!path) return notFound()
   try {
     const body = await readFile(path)

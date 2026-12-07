@@ -34,7 +34,13 @@ Open http://localhost:3000 and pick an example page.
 
 ## Usage
 
-Write a page: put `<id>/page.md` and its files in the page directory. It shows at `/<id>` at once, with no build.
+An agent writes a page over MCP at `/mcp`, with `Authorization: Bearer <DEV_TOKEN>`:
+
+- `put` stores the files a page uses: pictures, HTML for canvas and blank pages.
+- `write` stores the Markdown source and returns what to fix.
+- `list`, `read` and `remove` do the rest.
+
+The page shows at `/<id>` at once, with no build. Without MCP, put `<id>/page.md` and its files in the page directory.
 
 ````md
 ---
@@ -57,6 +63,8 @@ The format, its layouts and its blocks: [SPEC.md](https://github.com/zyx-tw/ui/b
 |-----|------|---------|
 | `PAGES_DIR` | The page directory | `/data/pages` |
 | `LEGACY_ORIGIN` | Where paths that are not pages go | none: they get 404 |
+| `DEV_TOKEN` | The bearer token for `/mcp` | none: MCP is off |
+| `PUBLIC_URL` | The site URL in MCP results | `https://dev.zyx.tw` |
 
 ## How it works
 
@@ -76,13 +84,13 @@ Facts for coding agents and LLM tools. The rules for changing the code are in [A
 
 - **Summary**: A Next.js site that draws Markdown pages with kilo blocks and passes other paths to the old dev.zyx.tw.
 - **Type**: web
-- **Interfaces**: HTTP `https://dev.zyx.tw` (`/<id>`, `/<id>.json`, `/<id>.md`)
+- **Interfaces**: HTTP `https://dev.zyx.tw` (`/<id>`, `/<id>.json`, `/<id>.md`), MCP `dev` at `/mcp` (streamable HTTP, bearer token)
 - **Install**: `bun install`
 - **Run**: `PAGES_DIR=examples bun run dev`
 - **Verify**: `curl -s localhost:3000/example-article.json`
-- **Config**: `PAGES_DIR`, `LEGACY_ORIGIN`
-- **Secrets**: none
-- **Limits**: Pages are public; private pages and the MCP tools are not built yet.
+- **Config**: `PAGES_DIR`, `LEGACY_ORIGIN`, `DEV_TOKEN`, `PUBLIC_URL`
+- **Secrets**: `DEV_TOKEN`, in the service's `.env` on the host
+- **Limits**: Every page is public; private pages are not built yet. An MCP request is 32 MiB at most.
 
 ## Development
 

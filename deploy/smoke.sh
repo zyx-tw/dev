@@ -3,9 +3,16 @@
 # kind of address it answers. ci runs it with the image loaded as ghcr.io/zyx-tw/dev:ci.
 set -euo pipefail
 name=dev-smoke
-trap 'docker logs $name; docker rm -f $name >/dev/null' EXIT
-docker run -d --name $name -p 127.0.0.1:3997:8080 \
-  -v "$PWD/examples:/data/pages:ro" ghcr.io/zyx-tw/dev:ci >/dev/null
+token=smoke-$RANDOM$RANDOM
+pages=$(mktemp -d)
+cp -r examples/. "$pages"
+chmod -R a+rwX "$pages"
+# The container writes as uid 1000, so it also deletes what it wrote.
+# Cleanup touches only the container this run started, by its id.
+id=
+trap '[ -n "$id" ] && { docker logs $id; docker exec $id sh -c "rm -rf /data/pages/*"; docker rm -f $id >/dev/null; }; rm -rf "$pages"' EXIT
+id=$(docker run -d --name $name -p 127.0.0.1:3997:8080 -e DEV_TOKEN=$token \
+  -v "$pages:/data/pages" ghcr.io/zyx-tw/dev:ci)
 base=http://127.0.0.1:3997
 for i in $(seq 1 50); do curl -sf "$base/healthz" >/dev/null && break; sleep 0.2; done
 probe() {
@@ -37,4 +44,51 @@ echo "tree ok"
 # This build's own files load; the home page links one.
 asset=$(curl -s "$base/" | grep -o '/_next/static/[^"]*\.js' | head -1)
 probe "$asset" 200
+
+# The MCP tools: only with the token, and a written page shows at once.
+rpc() {
+  curl -s -X POST "$base/mcp" -H "content-type: application/json" -H "accept: application/json, text/event-stream" "$@"
+}
+call='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list","arguments":{}}}'
+code=$(rpc -o /dev/null -w '%{http_code}' -d "$call")
+echo "/mcp without token $code"
+test "$code" = 401
+code=$(rpc -o /dev/null -w '%{http_code}' -H "authorization: Bearer wrong" -d "$call")
+echo "/mcp with a wrong token $code"
+test "$code" = 401
+out=$(rpc -H "authorization: Bearer $token" -d "$call")
+grep -qF 'example-article' <<<"$out"
+echo "/mcp list ok"
+write='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write","arguments":{"id":"smoke-page","source":"---\nv: 1\nlayout: article\ntitle: Smoke\n---\nHello."}}}'
+out=$(rpc -H "authorization: Bearer $token" -d "$write")
+grep -qF '\"problems\": []' <<<"$out"
+probe /smoke-page 200
+curl -s "$base/smoke-page.json" | grep -q '"title":"Smoke"'
+echo "/mcp write ok"
+# What the tools refuse. Each refusal is a tool error and writes nothing.
+refused() {
+  out=$(rpc -H "authorization: Bearer $token" -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}")
+  grep -q '"isError":true' <<<"$out" || { echo "$1 $2 was not refused: $out"; exit 1; }
+  echo "$1 refused: $3"
+}
+refused put '{"id":"smoke-page","files":[{"name":"bad.png","content":"no!","base64":true}]}' "bad base64"
+probe /smoke-page/bad.png 404
+# A large binary file goes in as base64 and comes back byte for byte.
+big=$(mktemp)
+head -c 5000000 /dev/urandom >"$big"
+printf '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"put","arguments":{"id":"smoke-page","files":[{"name":"big.mp4","base64":true,"content":"%s"}]}}}' "$(base64 -w0 "$big")" >"$big.json"
+rpc -H "authorization: Bearer $token" --data-binary "@$big.json" | grep -q '"bytes\\": 5000000'
+cmp "$big" <(curl -s "$base/smoke-page/big.mp4")
+rm -f "$big" "$big.json"
+echo "put of 5 MB base64 ok"
+refused put '{"id":"smoke-page","files":[{"name":"page.json","content":"{}"}]}' "page.json"
+refused write '{"id":"mcp","source":"x"}' "id mcp"
+refused write "{\"id\":\"$(printf 'a%.0s' $(seq 65))\",\"source\":\"x\"}" "a 65 character id"
+# A symlink in the page directory is never followed.
+docker exec $id sh -c "ln -s /etc /data/pages/escape && ln -s /etc/hostname /data/pages/example-article/leak.json"
+refused write '{"id":"escape","source":"x"}' "a symlinked page directory"
+refused put '{"id":"escape","files":[{"name":"x.json","content":"{}"}]}' "put into it"
+probe /escape 404
+probe /example-article/leak.json 404
+docker exec $id test ! -e /etc/page.md
 echo smoke ok
