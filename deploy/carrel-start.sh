@@ -6,6 +6,10 @@
 set -eu
 
 version=$(cat VERSION)
+# The tag is pinned in .env on every deploy and rollback, so never fall back to main.
+case "$version" in
+  "" | *[!A-Za-z0-9._-]*) echo "VERSION is not a tag: $version" >&2; exit 1 ;;
+esac
 # The release carries the stack's compose.yaml, so the repo is its source.
 if [ -f compose.yaml ]; then
   cp compose.yaml /opt/dev/compose.yaml.new
@@ -14,7 +18,7 @@ fi
 cd /opt/dev
 
 tmp=$(mktemp .env.XXXXXX)
-sed "s/^DEV_VERSION=.*/DEV_VERSION=$version/" .env >"$tmp"
+{ grep -v '^DEV_VERSION=' .env || true; printf 'DEV_VERSION=%s\n' "$version"; } >"$tmp"
 chmod --reference=.env "$tmp"
 mv "$tmp" .env
 

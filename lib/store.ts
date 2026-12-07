@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { FILE, ID } from "@/lib/names"
+import { LEGACY_IDS } from "@/lib/legacy"
 import { isPlainDir, PAGES_DIR } from "@/lib/pages"
 
 /** Writes go only through here: names checked, each file swapped in whole. */
@@ -14,6 +15,10 @@ export function pageDir(id: string) {
   if (!ID.test(id))
     throw new StoreError(
       "The id is lowercase letters, digits and dashes, at most 64; mcp and healthz are taken."
+    )
+  if (LEGACY_IDS.has(id))
+    throw new StoreError(
+      `${id} is an address of the old site; pick another id.`
     )
   return join(/* turbopackIgnore: true */ PAGES_DIR, id)
 }
