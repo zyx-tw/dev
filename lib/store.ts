@@ -21,13 +21,17 @@ export function pageDir(id: string) {
 /** The page's directory if it is a plain one; a symlink or a file there is refused. */
 async function ownDir(id: string, create: boolean) {
   const dir = pageDir(id)
+  if (create && !isPlainDir(dir)) {
+    await mkdir(/* turbopackIgnore: true */ PAGES_DIR, { recursive: true })
+    // Two first writes to one page may race here; the loser finds it made.
+    await mkdir(dir).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error
+    })
+  }
   try {
     if ((await lstat(dir)).isDirectory()) return dir
   } catch {
-    if (!create) return null
-    await mkdir(/* turbopackIgnore: true */ PAGES_DIR, { recursive: true })
-    await mkdir(dir)
-    return dir
+    return null
   }
   throw new StoreError(`${id} is not a page directory on the server.`)
 }

@@ -8,9 +8,11 @@ pages=$(mktemp -d)
 cp -r examples/. "$pages"
 chmod -R a+rwX "$pages"
 # The container writes as uid 1000, so it also deletes what it wrote.
-trap 'docker logs $name; docker exec $name sh -c "rm -rf /data/pages/*"; docker rm -f $name >/dev/null; rm -rf "$pages"' EXIT
-docker run -d --name $name -p 127.0.0.1:3997:8080 -e DEV_TOKEN=$token \
-  -v "$pages:/data/pages" ghcr.io/zyx-tw/dev:ci >/dev/null
+# Cleanup touches only the container this run started, by its id.
+id=
+trap '[ -n "$id" ] && { docker logs $id; docker exec $id sh -c "rm -rf /data/pages/*"; docker rm -f $id >/dev/null; }; rm -rf "$pages"' EXIT
+id=$(docker run -d --name $name -p 127.0.0.1:3997:8080 -e DEV_TOKEN=$token \
+  -v "$pages:/data/pages" ghcr.io/zyx-tw/dev:ci)
 base=http://127.0.0.1:3997
 for i in $(seq 1 50); do curl -sf "$base/healthz" >/dev/null && break; sleep 0.2; done
 probe() {
@@ -83,10 +85,10 @@ refused put '{"id":"smoke-page","files":[{"name":"page.json","content":"{}"}]}' 
 refused write '{"id":"mcp","source":"x"}' "id mcp"
 refused write "{\"id\":\"$(printf 'a%.0s' $(seq 65))\",\"source\":\"x\"}" "a 65 character id"
 # A symlink in the page directory is never followed.
-docker exec $name sh -c "ln -s /etc /data/pages/escape && ln -s /etc/hostname /data/pages/example-article/leak.json"
+docker exec $id sh -c "ln -s /etc /data/pages/escape && ln -s /etc/hostname /data/pages/example-article/leak.json"
 refused write '{"id":"escape","source":"x"}' "a symlinked page directory"
 refused put '{"id":"escape","files":[{"name":"x.json","content":"{}"}]}' "put into it"
 probe /escape 404
 probe /example-article/leak.json 404
-docker exec $name test ! -e /etc/page.md
+docker exec $id test ! -e /etc/page.md
 echo smoke ok
