@@ -18,6 +18,7 @@ Rules for changing this repository.
 - `app/[id]/page.tsx`: draws a page by its layout. `app/[id]/[file]/route.ts` serves the tree, the source and the files stored with a page.
 - `lib/pages.ts`: pages on disk, `<PAGES_DIR>/<id>/page.md` plus their files. `lib/names.ts`: the id and file name rules and the picture rule.
 - `lib/page/parse.ts` and `components/page-blocks.tsx` come from ui.zyx.tw (`@zyx/page-format`, `@zyx/page-blocks`). Change them in zyx-tw/ui first, then copy them here.
+- `app/mcp/route.ts` and `lib/mcp.ts`: the MCP tools (list, read, write, put, remove) behind `DEV_TOKEN`. `lib/store.ts` is the only code that writes to `PAGES_DIR`; `lib/check.ts` says what a page should fix.
 - `examples/`: one page per layout, the fixture of `deploy/smoke.sh`. Real pages live on the service, in its page directory.
 
 ## Rules
@@ -25,5 +26,6 @@ Rules for changing this repository.
 1. The page format is `registry/zyx/page/SPEC.md` in zyx-tw/ui. This app never adds a field the spec does not have.
 2. A page's own HTML and SVG run from an opaque origin: the iframe carries `sandbox` without `allow-same-origin`, and the file's response carries the same CSP `sandbox`. Keep both.
 3. An address the old site served keeps working. A change to `proxy.ts` is tested against the old site (`LEGACY_ORIGIN=https://dev.zyx.tw`) with the old addresses in the sandbox kit.
-4. Pages are not in the image. Nothing in the app writes to `PAGES_DIR` except the MCP tools.
+4. Pages are not in the image. Nothing in the app writes to `PAGES_DIR` except `lib/store.ts`, which the MCP tools call.
 5. A change passes `bunx prettier --check`, `bun run lint`, `bun run typecheck` and `bash deploy/smoke.sh` against the built image.
+6. `proxyClientMaxBodySize` in `next.config.ts` stays above the /mcp limit: the proxy cuts a longer body without an error.

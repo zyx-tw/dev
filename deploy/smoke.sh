@@ -3,9 +3,13 @@
 # kind of address it answers. ci runs it with the image loaded as ghcr.io/zyx-tw/dev:ci.
 set -euo pipefail
 name=dev-smoke
-trap 'docker logs $name; docker rm -f $name >/dev/null' EXIT
-docker run -d --name $name -p 127.0.0.1:3997:8080 \
-  -v "$PWD/examples:/data/pages:ro" ghcr.io/zyx-tw/dev:ci >/dev/null
+token=smoke-$RANDOM$RANDOM
+pages=$(mktemp -d)
+cp -r examples/. "$pages"
+chmod -R a+rwX "$pages"
+trap 'docker logs $name; docker rm -f $name >/dev/null; rm -rf "$pages"' EXIT
+docker run -d --name $name -p 127.0.0.1:3997:8080 -e DEV_TOKEN=$token \
+  -v "$pages:/data/pages" ghcr.io/zyx-tw/dev:ci >/dev/null
 base=http://127.0.0.1:3997
 for i in $(seq 1 50); do curl -sf "$base/healthz" >/dev/null && break; sleep 0.2; done
 probe() {
@@ -37,4 +41,25 @@ echo "tree ok"
 # This build's own files load; the home page links one.
 asset=$(curl -s "$base/" | grep -o '/_next/static/[^"]*\.js' | head -1)
 probe "$asset" 200
+
+# The MCP tools: only with the token, and a written page shows at once.
+rpc() {
+  curl -s -X POST "$base/mcp" -H "content-type: application/json" -H "accept: application/json, text/event-stream" "$@"
+}
+call='{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list","arguments":{}}}'
+code=$(rpc -o /dev/null -w '%{http_code}' -d "$call")
+echo "/mcp without token $code"
+test "$code" = 401
+code=$(rpc -o /dev/null -w '%{http_code}' -H "authorization: Bearer wrong" -d "$call")
+echo "/mcp with a wrong token $code"
+test "$code" = 401
+out=$(rpc -H "authorization: Bearer $token" -d "$call")
+grep -qF 'example-article' <<<"$out"
+echo "/mcp list ok"
+write='{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"write","arguments":{"id":"smoke-page","source":"---\nv: 1\nlayout: article\ntitle: Smoke\n---\nHello."}}}'
+out=$(rpc -H "authorization: Bearer $token" -d "$write")
+grep -qF '\"problems\": []' <<<"$out"
+probe /smoke-page 200
+curl -s "$base/smoke-page.json" | grep -q '"title":"Smoke"'
+echo "/mcp write ok"
 echo smoke ok

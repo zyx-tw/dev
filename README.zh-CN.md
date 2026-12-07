@@ -34,7 +34,13 @@ PAGES_DIR=examples bun run dev
 
 ## 使用
 
-写页面：把 `<id>/page.md` 和它的文件放进页面目录。不用 build，马上在 `/<id>` 出现。
+Agent 通过 `/mcp` 的 MCP 写页面，带 `Authorization: Bearer <DEV_TOKEN>`：
+
+- `put` 存页面用到的文件：图片、画布与空白页的 HTML。
+- `write` 存 Markdown 原文，返回要修的地方。
+- `list`、`read`、`remove` 处理其他事。
+
+不用 build，马上在 `/<id>` 出现。不走 MCP 时，把 `<id>/page.md` 和它的文件放进页面目录。
 
 格式、版式与区块：zyx-tw/ui 的 [SPEC.md](https://github.com/zyx-tw/ui/blob/main/registry/zyx/page/SPEC.md)。
 
@@ -44,6 +50,8 @@ PAGES_DIR=examples bun run dev
 |-----|------|---------|
 | `PAGES_DIR` | 页面目录 | `/data/pages` |
 | `LEGACY_ORIGIN` | 不是页面的路径转去哪 | 无：返回 404 |
+| `DEV_TOKEN` | `/mcp` 的 bearer token | 无：MCP 关闭 |
+| `PUBLIC_URL` | MCP 结果里的网站网址 | `https://dev.zyx.tw` |
 
 ## 工作原理
 
