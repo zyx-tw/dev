@@ -57,6 +57,10 @@ Agent 透過 `/mcp` 的 MCP 寫頁面，帶 `Authorization: Bearer <DEV_TOKEN>`�
 
 `proxy.ts` 檢查路徑第 1 段是不是磁碟上的頁面。頁面用 ui.zyx.tw 的解析器轉成樹，再用它的區塊元件畫出來。
 
+## 部署
+
+推上 `main` 後，land 把 ci 通過的 image 部署到 VM 117(`.github/workflows/release.yml`)。`/opt/dev` 的設定方式寫在 `compose.yaml`。正式環境不設 `LEGACY_ORIGIN`：這個 app 回 404 時，gateway 改送舊站(`deploy/gateway.caddy`)。
+
 ## 授權
 
 [MIT](LICENSE)

@@ -14,6 +14,14 @@ const LEGACY_ORIGIN = process.env.LEGACY_ORIGIN
 
 const STATIC = join(/* turbopackIgnore: true */ process.cwd(), ".next")
 
+function builtFile(path: string) {
+  try {
+    return existsSync(join(STATIC, decodeURIComponent(path)))
+  } catch {
+    return false
+  }
+}
+
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl
 
@@ -23,14 +31,14 @@ export function proxy(request: NextRequest) {
   // This build's own files. The old site is a Next app too, so the prefix alone
   // does not say whose a file is.
   if (pathname.startsWith("/_next/")) {
-    // `next dev` serves its files from memory, and with no old site every
-    // file is this app's.
+    // `next dev` serves its files from memory. Anything else, such as the old
+    // site's /_next/image, is not this app's: with no LEGACY_ORIGIN it gets
+    // 404, and the gateway sends it on to the old site.
     const ours =
-      !LEGACY_ORIGIN ||
       process.env.NODE_ENV === "development" ||
       (pathname.startsWith("/_next/static/") &&
         !pathname.includes("..") &&
-        existsSync(join(STATIC, decodeURIComponent(pathname.slice(6)))))
+        builtFile(pathname.slice(6)))
     return ours ? NextResponse.next() : legacy(request)
   }
 

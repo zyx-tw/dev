@@ -101,6 +101,10 @@ bun run typecheck
 docker build -t ghcr.io/zyx-tw/dev:ci . && bash deploy/smoke.sh
 ```
 
+## Deploy
+
+A push to `main` ships the image ci passed to VM 117 through land (`.github/workflows/release.yml`); `deploy/carrel-start.sh` points the stack in `/opt/dev` at it. `compose.yaml` says how to set up `/opt/dev` once. In production `LEGACY_ORIGIN` is unset: the gateway sends a 404 from this app on to the old site instead (`deploy/gateway.caddy`).
+
 ## License
 
 [MIT](LICENSE)

@@ -3,6 +3,7 @@ import { lstat, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { FILE, ID } from "@/lib/names"
+import { LEGACY_IDS } from "@/lib/legacy"
 import { isPlainDir, PAGES_DIR } from "@/lib/pages"
 
 /** Writes go only through here: names checked, each file swapped in whole. */
@@ -50,6 +51,11 @@ export async function writeFiles(
   id: string,
   files: { name: string; body: Buffer }[]
 ) {
+  // Only new writes are refused, so an existing page can still be read and removed.
+  if (LEGACY_IDS.has(id))
+    throw new StoreError(
+      `${id} is an address of the old site; pick another id.`
+    )
   for (const { name } of files)
     if (name !== "page.md" && !FILE.test(name))
       throw new StoreError(`${name} is not a file a page can hold: ${NAMES}.`)

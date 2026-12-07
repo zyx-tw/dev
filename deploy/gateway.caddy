@@ -1,0 +1,56 @@
+# The dev.zyx.tw block on the gateway (CT 200, /home/user/gateway/Caddyfile).
+# This app (VM 117:3190) answers reads first. A 404 from it, or no answer at
+# all, goes on to the old site (VM 118:3000), so every address the old site
+# served keeps working. /mcp only ever reaches this app.
+dev.zyx.tw {
+	import access
+	header X-Robots-Tag "noindex, nofollow, noarchive"
+
+	# Exact and case-sensitive, as the app matches it. No fallback: the token
+	# never reaches the old site. The app's own limit is 32 MiB.
+	@mcp path_regexp ^/mcp$
+	# Writes, websocket upgrades (HMR) and reads with a body: the old site's.
+	@legacy not method GET HEAD
+	@upgrade {
+		header_regexp Connection (?i)\bupgrade\b
+		header Upgrade *
+	}
+	@body header_regexp Content-Length ^0*[1-9]
+
+	route {
+		handle @mcp {
+			request_body {
+				max_size 33MiB
+			}
+			reverse_proxy 10.10.10.117:3190
+		}
+		handle @legacy {
+			reverse_proxy 10.10.10.118:3000
+		}
+		handle @upgrade {
+			reverse_proxy 10.10.10.118:3000
+		}
+		handle @body {
+			reverse_proxy 10.10.10.118:3000
+		}
+		handle {
+			reverse_proxy 10.10.10.117:3190 {
+				@missing status 404
+				handle_response @missing {
+					reverse_proxy 10.10.10.118:3000
+				}
+			}
+		}
+	}
+
+	# This app is down (a deploy, a crash): reads go to the old site.
+	handle_errors 502 503 504 {
+		@read {
+			method GET HEAD
+			not path_regexp ^/mcp$
+		}
+		handle @read {
+			reverse_proxy 10.10.10.118:3000
+		}
+	}
+}
