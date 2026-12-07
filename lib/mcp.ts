@@ -15,6 +15,9 @@ import {
   writeFiles,
 } from "@/lib/store"
 
+const BASE64 =
+  /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
+
 const SITE = process.env.PUBLIC_URL || "https://dev.zyx.tw"
 const TEXT = /\.(html|svg|json)$/
 
@@ -113,7 +116,7 @@ export function makeServer() {
         url: `${SITE}/${id}`,
         source: stored.source,
         files,
-        problems: problems(parsePage(stored.source), files),
+        problems: problems(stored.source, parsePage(stored.source), files),
       })
     })
   )
@@ -134,7 +137,7 @@ export function makeServer() {
     guard(async ({ id, source }: { id: string; source: string }) => {
       await writeFiles(id, [{ name: "page.md", body: Buffer.from(source) }])
       const files = await filesOf(id)
-      const found = problems(parsePage(source), files)
+      const found = problems(source, parsePage(source), files)
       return text({
         id,
         url: `${SITE}/${id}`,
@@ -173,12 +176,16 @@ export function makeServer() {
         id: string
         files: { name: string; content: string; base64?: boolean }[]
       }) => {
-        const bodies = files.map(({ name, content, base64 }) => ({
-          name,
-          body: Buffer.from(content, base64 ? "base64" : "utf8"),
-        }))
-        if (bodies.some(({ name }) => name === "page.md"))
+        if (files.some(({ name }) => name === "page.md"))
           throw new StoreError("Write the page itself with write.")
+        // Every file is decoded before any is written, so bad base64 writes nothing.
+        const bodies = files.map(({ name, content, base64 }) => {
+          if (!base64) return { name, body: Buffer.from(content, "utf8") }
+          const clean = content.replace(/\s+/g, "")
+          if (!BASE64.test(clean))
+            throw new StoreError(`${name}: content is not valid base64.`)
+          return { name, body: Buffer.from(clean, "base64") }
+        })
         await writeFiles(id, bodies)
         return text({
           id,

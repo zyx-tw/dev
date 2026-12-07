@@ -16,7 +16,11 @@ const PICTURE = /^[a-z0-9-]+\.(png|jpg|jpeg|webp|gif|svg)$/
  * What the writer should fix in a page, beyond the front matter errors the
  * parser reports. The page is stored either way; these say how it will draw.
  */
-export function problems(parsed: Parsed, files: string[]): string[] {
+export function problems(
+  source: string,
+  parsed: Parsed,
+  files: string[]
+): string[] {
   const { page, errors } = parsed
   const out = [...errors]
   const has = new Set(files)
@@ -26,16 +30,21 @@ export function problems(parsed: Parsed, files: string[]): string[] {
 
   page.blocks.forEach((block, i) => {
     const at = `Block ${i + 1} (${block.type})`
+    // The parser turns a kilo block it cannot read into a json code block.
+    // One the writer typed as Markdown is in the source as it is.
     if (
       block.type === "text" &&
       typeof block.md === "string" &&
-      block.md.startsWith("```json\n")
+      block.md.startsWith("```json\n") &&
+      !source.includes(block.md)
     )
       out.push(
         `${at}: a kilo block that is not a JSON object with a string type. It shows as code.`
       )
     else if (!TYPES.includes(block.type))
       out.push(`${at}: unknown type. It shows as its JSON.`)
+    else if (!complete(block))
+      out.push(`${at}: ${NEEDS[block.type]} It shows as its JSON.`)
     for (const src of pictures(block)) {
       if (src.startsWith("https://dev.zyx.tw/")) continue
       if (!PICTURE.test(src))
@@ -64,6 +73,65 @@ export function problems(parsed: Parsed, files: string[]): string[] {
     )
 
   return out
+}
+
+// The same required fields components/page-blocks.tsx checks before drawing.
+const NEEDS: Record<string, string> = {
+  text: "md must be a string.",
+  images: "items must be objects, each with a string src.",
+  table:
+    "columns must be strings, at least 1, and rows lists of strings or numbers.",
+  card: "title must be a string.",
+  stats: "items must be objects, each with a string label and value.",
+  link: "url must be an https URL.",
+  sources: "items must be objects, each with a string label.",
+  option: "name must be a string.",
+}
+
+const isString = (value: unknown) => typeof value === "string"
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+const objects = (
+  value: unknown,
+  each: (item: Record<string, unknown>) => boolean
+) =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((item) => isObject(item) && each(item))
+
+function complete(block: Block): boolean {
+  switch (block.type) {
+    case "text":
+      return isString(block.md)
+    case "images":
+      return objects(block.items, (item) => isString(item.src))
+    case "table":
+      return (
+        Array.isArray(block.columns) &&
+        block.columns.length > 0 &&
+        block.columns.every(isString) &&
+        Array.isArray(block.rows) &&
+        block.rows.every(
+          (row) =>
+            Array.isArray(row) &&
+            row.every((cell) => isString(cell) || typeof cell === "number")
+        )
+      )
+    case "card":
+      return isString(block.title)
+    case "stats":
+      return objects(
+        block.items,
+        (item) => isString(item.label) && isString(item.value)
+      )
+    case "link":
+      return isString(block.url) && /^https:\/\//.test(block.url as string)
+    case "sources":
+      return objects(block.items, (item) => isString(item.label))
+    case "option":
+      return isString(block.name)
+  }
+  return true
 }
 
 function pictures(block: Block): string[] {

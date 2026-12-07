@@ -63,4 +63,22 @@ grep -qF '\"problems\": []' <<<"$out"
 probe /smoke-page 200
 curl -s "$base/smoke-page.json" | grep -q '"title":"Smoke"'
 echo "/mcp write ok"
+# What the tools refuse. Each refusal is a tool error and writes nothing.
+refused() {
+  out=$(rpc -H "authorization: Bearer $token" -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}")
+  grep -q '"isError":true' <<<"$out" || { echo "$1 $2 was not refused: $out"; exit 1; }
+  echo "$1 refused: $3"
+}
+refused put '{"id":"smoke-page","files":[{"name":"bad.png","content":"no!","base64":true}]}' "bad base64"
+probe /smoke-page/bad.png 404
+refused put '{"id":"smoke-page","files":[{"name":"page.json","content":"{}"}]}' "page.json"
+refused write '{"id":"mcp","source":"x"}' "id mcp"
+refused write "{\"id\":\"$(printf 'a%.0s' $(seq 65))\",\"source\":\"x\"}" "a 65 character id"
+# A symlink in the page directory is never followed.
+docker exec $name sh -c "ln -s /etc /data/pages/escape && ln -s /etc/hostname /data/pages/example-article/leak.json"
+refused write '{"id":"escape","source":"x"}' "a symlinked page directory"
+refused put '{"id":"escape","files":[{"name":"x.json","content":"{}"}]}' "put into it"
+probe /escape 404
+probe /example-article/leak.json 404
+docker exec $name test ! -e /etc/page.md
 echo smoke ok
