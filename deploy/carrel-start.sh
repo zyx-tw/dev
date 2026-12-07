@@ -18,7 +18,10 @@ fi
 cd /opt/dev
 
 tmp=$(mktemp .env.XXXXXX)
-{ grep -v '^DEV_VERSION=' .env || true; printf 'DEV_VERSION=%s\n' "$version"; } >"$tmp"
+# grep exits 1 when DEV_VERSION is the only line; any other failure, such as an
+# unreadable .env, stops here so .env is never replaced by a partial copy.
+grep -v '^DEV_VERSION=' .env >"$tmp" || [ $? -eq 1 ]
+printf 'DEV_VERSION=%s\n' "$version" >>"$tmp"
 chmod --reference=.env "$tmp"
 mv "$tmp" .env
 

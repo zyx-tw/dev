@@ -16,10 +16,6 @@ export function pageDir(id: string) {
     throw new StoreError(
       "The id is lowercase letters, digits and dashes, at most 64; mcp and healthz are taken."
     )
-  if (LEGACY_IDS.has(id))
-    throw new StoreError(
-      `${id} is an address of the old site; pick another id.`
-    )
   return join(/* turbopackIgnore: true */ PAGES_DIR, id)
 }
 
@@ -55,6 +51,11 @@ export async function writeFiles(
   id: string,
   files: { name: string; body: Buffer }[]
 ) {
+  // Only new writes are refused, so an existing page can still be read and removed.
+  if (LEGACY_IDS.has(id))
+    throw new StoreError(
+      `${id} is an address of the old site; pick another id.`
+    )
   for (const { name } of files)
     if (name !== "page.md" && !FILE.test(name))
       throw new StoreError(`${name} is not a file a page can hold: ${NAMES}.`)
