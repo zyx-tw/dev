@@ -1,0 +1,26 @@
+# The dev.zyx.tw block on the gateway (CT 200, /home/user/gateway/Caddyfile).
+# This app (VM 117:3190) answers GET and HEAD first; a 404 from it goes on to
+# the old site (VM 118:3000), so every address the old site served keeps
+# working. Writes other than /mcp and websocket upgrades go to the old site.
+dev.zyx.tw {
+	import access
+	header X-Robots-Tag "noindex, nofollow, noarchive"
+	request_body /mcp {
+		max_size 33MB
+	}
+	@legacy {
+		not path /mcp
+		not method GET HEAD
+	}
+	@upgrade header Connection *Upgrade*
+	route {
+		reverse_proxy @legacy 10.10.10.118:3000
+		reverse_proxy @upgrade 10.10.10.118:3000
+		reverse_proxy 10.10.10.117:3190 {
+			@missing status 404
+			handle_response @missing {
+				reverse_proxy 10.10.10.118:3000
+			}
+		}
+	}
+}
