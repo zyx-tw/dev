@@ -23,6 +23,11 @@ probe /example-canvas/viewer.html 200
 probe /example-canvas/page.txt 404
 probe /no-such-page 404
 probe /example-article/..%2Fexample-compare%2Fpage.md 404
+# A path that looks like another host stays on this one.
+loc=$(curl -s -D- -o /dev/null --path-as-is "$base//example.com/" | tr -d '\r' | awk 'tolower($1)=="location:"{print $2}')
+echo "//example.com/ -> $loc"
+case "$loc" in /*) ;; *) exit 1 ;; esac
+case "$loc" in //*) exit 1 ;; esac
 # A page's own HTML runs from an opaque origin.
 curl -sI "$base/example-canvas/viewer.html" | grep -qi '^content-security-policy: sandbox allow-scripts'
 echo "viewer.html sandboxed"

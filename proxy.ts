@@ -22,10 +22,14 @@ export function proxy(request: NextRequest) {
   // This build's own files. The old site is a Next app too, so the prefix alone
   // does not say whose a file is.
   if (pathname.startsWith("/_next/")) {
+    // `next dev` serves its files from memory, and with no old site every
+    // file is this app's.
     const ours =
-      pathname.startsWith("/_next/static/") &&
-      !pathname.includes("..") &&
-      existsSync(join(STATIC, decodeURIComponent(pathname.slice(6))))
+      !LEGACY_ORIGIN ||
+      process.env.NODE_ENV === "development" ||
+      (pathname.startsWith("/_next/static/") &&
+        !pathname.includes("..") &&
+        existsSync(join(STATIC, decodeURIComponent(pathname.slice(6)))))
     return ours ? NextResponse.next() : legacy(request)
   }
 
@@ -42,8 +46,11 @@ export function proxy(request: NextRequest) {
 
   function legacy(req: NextRequest) {
     if (!LEGACY_ORIGIN) return new NextResponse("Not found", { status: 404 })
-    return NextResponse.rewrite(new URL(pathname + search, LEGACY_ORIGIN), {
-      request: { headers: req.headers },
-    })
+    // Set the path on the origin rather than resolve it against the origin,
+    // so a path like `//host` can never name another host.
+    const target = new URL(LEGACY_ORIGIN)
+    target.pathname = pathname
+    target.search = search
+    return NextResponse.rewrite(target, { request: { headers: req.headers } })
   }
 }
