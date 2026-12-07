@@ -7,3 +7,23 @@ This version has breaking changes — APIs, conventions, and file structure may 
 This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
 
 <!-- END:nextjs-agent-rules -->
+
+# AGENTS.md
+
+Rules for changing this repository.
+
+## Layout
+
+- `proxy.ts`: decides who answers a path. The home, `/healthz`, existing pages (`/<id>`, `/<id>.json`, `/<id>.md`, `/<id>/<file>`) and this build's `/_next/static` files are this app; every other path goes to the old site at `LEGACY_ORIGIN`.
+- `app/[id]/page.tsx`: draws a page by its layout. `app/[id]/[file]/route.ts` serves the tree, the source and the files stored with a page.
+- `lib/pages.ts`: pages on disk, `<PAGES_DIR>/<id>/page.md` plus their files. `lib/names.ts`: the id and file name rules and the picture rule.
+- `lib/page/parse.ts` and `components/page-blocks.tsx` come from ui.zyx.tw (`@zyx/page-format`, `@zyx/page-blocks`). Change them in zyx-tw/ui first, then copy them here.
+- `examples/`: one page per layout, the fixture of `deploy/smoke.sh`. Real pages live on the service, in its page directory.
+
+## Rules
+
+1. The page format is `registry/zyx/page/SPEC.md` in zyx-tw/ui. This app never adds a field the spec does not have.
+2. A page's own HTML and SVG run from an opaque origin: the iframe carries `sandbox` without `allow-same-origin`, and the file's response carries the same CSP `sandbox`. Keep both.
+3. An address the old site served keeps working. A change to `proxy.ts` is tested against the old site (`LEGACY_ORIGIN=https://dev.zyx.tw`) with the old addresses in the sandbox kit.
+4. Pages are not in the image. Nothing in the app writes to `PAGES_DIR` except the MCP tools.
+5. A change passes `bunx prettier --check`, `bun run lint`, `bun run typecheck` and `bash deploy/smoke.sh` against the built image.

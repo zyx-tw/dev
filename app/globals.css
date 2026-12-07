@@ -44,6 +44,11 @@
     --radius-2xl: calc(var(--radius) * 1.8);
     --radius-3xl: calc(var(--radius) * 2.2);
     --radius-4xl: calc(var(--radius) * 2.6);
+  @keyframes scramble-text-hold {
+  0%, 100% {
+    opacity: 0;
+        }
+    }
 }
 
 :root {
@@ -62,6 +67,8 @@
     --input: oklch(0.24 0.012 60 / 18%);
     --ring: oklch(0.24 0.012 60);
     --radius: 0.625rem;
+    --bezel: 0px;
+    --gutter: 0.75rem;
 }
 
 @utility duration-state {
@@ -124,4 +131,93 @@
     transition-delay: 0s !important;
     scroll-behavior: auto !important;
     }
+}
+
+@utility enter-row-* {
+    --tw-animation-delay: calc(--value(integer) * 25ms);
+}
+
+@utility transition-column {
+    transition-property: max-width;
+    transition-duration: 300ms;
+    transition-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+@utility corner-top {
+    top: calc(var(--bezel) + var(--gutter));
+}
+
+@utility corner-bottom {
+    bottom: calc(var(--bezel) + var(--gutter));
+}
+
+@utility corner-left {
+    left: calc(var(--bezel) + var(--gutter));
+}
+
+@utility corner-right {
+    right: calc(var(--bezel) + var(--gutter));
+}
+  [data-slot="frame-edges"] {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    border: 1px solid currentColor;
+    border-radius: inherit;
+    pointer-events: none;
+    user-select: none;
+}
+  [data-slot="frame-edges"] [data-edge] {
+    display: none;
+}
+  [data-slot="frame-edges"] [data-frame-text] {
+    position: absolute;
+    padding-inline: 0.5ch;
+    background: var(--background);
+    color: var(--muted-foreground);
+    font-size: var(--text-caption);
+    line-height: var(--text-caption--line-height);
+    white-space: pre;
+}
+  [data-slot="frame-edges"] > :nth-child(2) [data-frame-text] {
+    top: calc(var(--text-caption--line-height) / -2);
+    left: 1.5ch;
+}
+  [data-slot="frame-edges"] > :nth-child(8) [data-frame-text] {
+    bottom: calc(var(--text-caption--line-height) / -2);
+    right: 1.5ch;
+}
+  [data-slot="frame-side"] {
+    position: absolute;
+    inset-block: 0;
+    width: 1px;
+    background: currentColor;
+    pointer-events: none;
+}
+  [data-slot="frame-side"][data-side="left"] {
+    left: 0;
+}
+  [data-slot="frame-side"][data-side="right"] {
+    right: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  html:has([data-slot="page-decode"]):not([data-decoder]) main [class*="enter-row-"] {
+    animation: scramble-text-hold 1.5s;
+    }
+  html[data-decoder] main [class*="enter-row-"] {
+    animation: none;
+    }
+}
+  [data-slot="corner-edge"] {
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    -webkit-mask-image: linear-gradient(var(--edge-direction), #000 35%, transparent);
+    mask-image: linear-gradient(var(--edge-direction), #000 35%, transparent);
+}
+  [data-slot="corner-edge"][data-edge="top"] {
+    --edge-direction: to bottom;
+}
+  [data-slot="corner-edge"][data-edge="bottom"] {
+    --edge-direction: to top;
 }

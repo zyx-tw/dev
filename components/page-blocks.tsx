@@ -1,0 +1,638 @@
+"use client"
+
+import * as React from "react"
+import {
+  Check,
+  ChartColumn,
+  Clock,
+  Cloud,
+  CloudRain,
+  File,
+  Key,
+  Link as LinkIcon,
+  Package,
+  ShoppingCart,
+  Sun,
+  TriangleAlert,
+  Wind,
+  X,
+  type LucideIcon,
+} from "lucide-react"
+import ReactMarkdown from "react-markdown"
+import remarkGfm from "remark-gfm"
+
+import { cn } from "../lib/utils"
+import { Badge } from "./ui/badge"
+import { Progress } from "./ui/progress"
+import {
+  Table,
+  TableBody,
+  TableCaption,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "./ui/table"
+
+/**
+ * Draws a page tree (Page format v1, registry/zyx/page/SPEC.md): the blocks of
+ * a page or a chat reply, laid out for the page's layout. The page's title and
+ * frame are the app's; `canvas` and `blank` pages are the app's too.
+ */
+
+export type Block = { type: string; [field: string]: unknown }
+
+export type PageLayout = "article" | "compare" | "table" | "deck"
+
+/**
+ * Turns a picture's `src` into a URL, or null to draw its alt text instead.
+ * The default takes only https://dev.zyx.tw/ URLs, the rule for chat replies.
+ */
+export type ResolvePicture = (src: string) => string | null
+
+export const devPictures: ResolvePicture = (src) =>
+  src.startsWith("https://dev.zyx.tw/") ? src : null
+
+const ICONS: Record<string, LucideIcon> = {
+  sun: Sun,
+  cloud: Cloud,
+  rain: CloudRain,
+  wind: Wind,
+  check: Check,
+  cross: X,
+  alert: TriangleAlert,
+  clock: Clock,
+  key: Key,
+  link: LinkIcon,
+  file: File,
+  cart: ShoppingCart,
+  package: Package,
+  chart: ChartColumn,
+}
+
+const LEVEL: Record<string, string> = {
+  low: "bg-data-low",
+  mid: "bg-data-mid",
+  high: "bg-data-high",
+}
+
+// The same hues on a progress bar's fill, written out so Tailwind finds them.
+const LEVEL_BAR: Record<string, string> = {
+  low: "[&::-moz-progress-bar]:bg-data-low [&::-webkit-progress-value]:bg-data-low",
+  mid: "[&::-moz-progress-bar]:bg-data-mid [&::-webkit-progress-value]:bg-data-mid",
+  high: "[&::-moz-progress-bar]:bg-data-high [&::-webkit-progress-value]:bg-data-high",
+}
+
+export function PageBlocks({
+  blocks,
+  layout = "article",
+  resolve = devPictures,
+  className,
+}: {
+  blocks: Block[]
+  layout?: PageLayout
+  resolve?: ResolvePicture
+  className?: string
+}) {
+  // Consecutive options are one row of a comparison.
+  const groups: (Block | Block[])[] = []
+  for (const block of blocks) {
+    const last = groups[groups.length - 1]
+    if (block.type === "option" && Array.isArray(last)) last.push(block)
+    else groups.push(block.type === "option" ? [block] : block)
+  }
+
+  return (
+    <div
+      data-slot="page-blocks"
+      className={cn("flex flex-col gap-10", className)}
+    >
+      {groups.map((group, i) =>
+        Array.isArray(group) ? (
+          <Options key={i} options={group} resolve={resolve} />
+        ) : (
+          <BlockView
+            key={i}
+            block={group}
+            resolve={resolve}
+            sortable={layout === "table"}
+          />
+        )
+      )}
+    </div>
+  )
+}
+
+function BlockView({
+  block,
+  resolve,
+  sortable,
+}: {
+  block: Block
+  resolve: ResolvePicture
+  sortable: boolean
+}) {
+  // A known type with fields it cannot draw is shown as code, like an unknown one.
+  if (!drawable(block)) return <Unknown block={block} />
+  switch (block.type) {
+    case "text":
+      return <Markdown md={str(block.md)} />
+    case "images":
+      return <Images items={list(block.items)} resolve={resolve} />
+    case "table":
+      return <DataTable block={block} sortable={sortable} />
+    case "card":
+      return <Card block={block} resolve={resolve} />
+    case "stats":
+      return <Stats items={list(block.items)} />
+    case "link":
+      return <LinkPreview block={block} />
+    case "sources":
+      return <Sources items={list(block.items)} />
+  }
+  return <Unknown block={block} />
+}
+
+const isString = (value: unknown) => typeof value === "string"
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+const objects = (value: unknown) =>
+  Array.isArray(value) && value.length > 0 && value.every(isObject)
+
+/** The required fields of each known type, checked before anything is drawn. */
+function drawable(block: Block): boolean {
+  switch (block.type) {
+    case "text":
+      return isString(block.md)
+    case "images":
+      return (
+        objects(block.items) &&
+        list(block.items).every((item) => isString(item.src))
+      )
+    case "table":
+      return (
+        Array.isArray(block.columns) &&
+        block.columns.length > 0 &&
+        block.columns.every(isString) &&
+        Array.isArray(block.rows) &&
+        block.rows.every(
+          (row) =>
+            Array.isArray(row) &&
+            row.every((cell) => isString(cell) || typeof cell === "number")
+        )
+      )
+    case "card":
+      return isString(block.title)
+    case "stats":
+      return (
+        objects(block.items) &&
+        list(block.items).every(
+          (item) => isString(item.label) && isString(item.value)
+        )
+      )
+    case "link":
+      return https(block.url) !== undefined
+    case "sources":
+      return (
+        objects(block.items) &&
+        list(block.items).every((item) => isString(item.label))
+      )
+    default:
+      return false
+  }
+}
+
+// Field readers, used after drawable() has checked the block.
+function str(value: unknown): string {
+  if (typeof value !== "string") throw new Error("not a string")
+  return value
+}
+function opt(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined
+}
+function list(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) throw new Error("not a list")
+  return value
+}
+function https(value: unknown) {
+  const url = opt(value)
+  return url?.startsWith("https://") ? url : undefined
+}
+
+function Markdown({ md }: { md: string }) {
+  return (
+    <div
+      data-slot="page-text"
+      className="flex flex-col gap-4 text-body [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6"
+    >
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        components={{
+          h1: (props) => <h2 className="mt-6 font-medium" {...props} />,
+          h2: (props) => <h2 className="mt-6 font-medium" {...props} />,
+          h3: (props) => <h3 className="mt-4 font-medium" {...props} />,
+          a: (props) => (
+            <a
+              className="terminal-link underline"
+              target="_blank"
+              rel="noreferrer"
+              {...props}
+            />
+          ),
+          code: ({ className, ...props }) => (
+            <code
+              className={cn(
+                "rounded-inner bg-muted px-1 text-caption",
+                className && "bg-transparent px-0"
+              )}
+              {...props}
+            />
+          ),
+          pre: (props) => (
+            <pre
+              className="overflow-x-auto rounded-control bg-muted p-4 text-caption"
+              {...props}
+            />
+          ),
+          blockquote: (props) => (
+            <blockquote
+              className="border-l border-border pl-4 text-muted-foreground"
+              {...props}
+            />
+          ),
+          // Pictures go in an `images` block, where the page allows their
+          // source. A Markdown image never loads: it is a link to open.
+          img: ({ src, alt }) =>
+            typeof src === "string" && src.startsWith("https://") ? (
+              <a
+                className="terminal-link underline"
+                href={src}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {alt || src}
+              </a>
+            ) : (
+              <span>{alt}</span>
+            ),
+          table: (props) => <Table {...props} />,
+          thead: (props) => <TableHeader {...props} />,
+          tbody: (props) => <TableBody {...props} />,
+          tr: (props) => <TableRow {...props} />,
+          th: (props) => <TableHead {...props} />,
+          td: (props) => <TableCell {...props} />,
+        }}
+      >
+        {md}
+      </ReactMarkdown>
+    </div>
+  )
+}
+
+function Picture({
+  src,
+  alt,
+  resolve,
+  className,
+}: {
+  src: unknown
+  alt?: string
+  resolve: ResolvePicture
+  className?: string
+}) {
+  const url = typeof src === "string" ? resolve(src) : null
+  if (!url) {
+    return alt ? (
+      <span
+        className={cn(
+          "grid place-items-center bg-muted p-2 text-caption text-muted-foreground",
+          className
+        )}
+      >
+        {alt}
+      </span>
+    ) : null
+  }
+  // A page's own files and dev.zyx.tw are not known to an image optimizer.
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      src={url}
+      alt={alt ?? ""}
+      loading="lazy"
+      className={cn("bg-muted object-cover", className)}
+    />
+  )
+}
+
+function Images({
+  items,
+  resolve,
+}: {
+  items: Record<string, unknown>[]
+  resolve: ResolvePicture
+}) {
+  return (
+    <div
+      data-slot="page-images"
+      className={cn("grid gap-4", items.length > 1 && "sm:grid-cols-2")}
+    >
+      {items.slice(0, 4).map((item, i) => (
+        <figure key={i} className="flex flex-col gap-2">
+          <Picture
+            src={item.src}
+            alt={opt(item.alt)}
+            resolve={resolve}
+            className="aspect-4/3 w-full rounded-control"
+          />
+          {opt(item.caption) && (
+            <figcaption className="text-caption text-muted-foreground">
+              {opt(item.caption)}
+            </figcaption>
+          )}
+        </figure>
+      ))}
+    </div>
+  )
+}
+
+type Cell = string | number
+
+function DataTable({ block, sortable }: { block: Block; sortable: boolean }) {
+  const columns = list(block.columns).map((column) => str(column))
+  const rows = list(block.rows).map((row) => {
+    if (!Array.isArray(row)) throw new Error("not a row")
+    return row as Cell[]
+  })
+  const [sort, setSort] = React.useState<{
+    column: number
+    down: boolean
+  } | null>(null)
+
+  const shown = React.useMemo(() => {
+    if (!sort) return rows
+    return [...rows].sort((a, b) => {
+      const x = a[sort.column]
+      const y = b[sort.column]
+      const order =
+        typeof x === "number" && typeof y === "number"
+          ? x - y
+          : String(x ?? "").localeCompare(String(y ?? ""), "zh-Hant")
+      return sort.down ? -order : order
+    })
+  }, [rows, sort])
+
+  const numeric = columns.map(
+    (_, c) => rows.length > 0 && rows.every((row) => typeof row[c] === "number")
+  )
+
+  return (
+    <Table data-slot="page-table">
+      {opt(block.caption) && <TableCaption>{opt(block.caption)}</TableCaption>}
+      <TableHeader>
+        <TableRow>
+          {columns.map((column, c) => (
+            <TableHead key={c} className={cn(numeric[c] && "text-right")}>
+              {sortable ? (
+                <button
+                  type="button"
+                  className="font-medium"
+                  onClick={() =>
+                    setSort((now) =>
+                      now?.column === c
+                        ? { column: c, down: !now.down }
+                        : { column: c, down: false }
+                    )
+                  }
+                >
+                  {column}
+                  {sort?.column === c ? (sort.down ? " ↓" : " ↑") : ""}
+                </button>
+              ) : (
+                column
+              )}
+            </TableHead>
+          ))}
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {shown.map((row, r) => (
+          <TableRow key={r}>
+            {columns.map((_, c) => (
+              <TableCell
+                key={c}
+                className={cn(
+                  typeof row[c] === "number" && "text-right tabular-nums"
+                )}
+              >
+                {typeof row[c] === "number"
+                  ? row[c].toLocaleString("en-US")
+                  : (row[c] ?? "")}
+              </TableCell>
+            ))}
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
+  )
+}
+
+function Icon({ name, className }: { name: unknown; className?: string }) {
+  const Glyph = typeof name === "string" ? ICONS[name] : undefined
+  return Glyph ? (
+    <Glyph aria-hidden className={cn("size-5 shrink-0", className)} />
+  ) : null
+}
+
+function Card({ block, resolve }: { block: Block; resolve: ResolvePicture }) {
+  const href = https(block.href)
+  const body = (
+    <>
+      {block.image !== undefined ? (
+        <Picture
+          src={block.image}
+          resolve={resolve}
+          className="size-14 shrink-0 rounded-control"
+        />
+      ) : (
+        <Icon name={block.icon} />
+      )}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className={cn("font-medium", href && "terminal-link underline")}>
+          {str(block.title)}
+        </span>
+        {opt(block.subtitle) && (
+          <span className="text-muted-foreground">{opt(block.subtitle)}</span>
+        )}
+      </span>
+      {opt(block.value) && (
+        <span className="tabular-nums">{opt(block.value)}</span>
+      )}
+    </>
+  )
+  const className = "flex items-center gap-4"
+  return href ? (
+    <a
+      data-slot="page-card"
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={className}
+    >
+      {body}
+    </a>
+  ) : (
+    <div data-slot="page-card" className={className}>
+      {body}
+    </div>
+  )
+}
+
+function Stats({ items }: { items: Record<string, unknown>[] }) {
+  return (
+    <dl data-slot="page-stats" className="flex flex-col">
+      {items.slice(0, 8).map((item, i) => {
+        const level = opt(item.level)
+        const progress =
+          typeof item.progress === "number"
+            ? Math.min(Math.max(item.progress, 0), 1)
+            : undefined
+        return (
+          <div
+            key={i}
+            className="flex items-center gap-3 border-b border-border py-3 last:border-b-0"
+          >
+            <Icon name={item.icon} className="text-muted-foreground" />
+            <dt className="flex-1">{str(item.label)}</dt>
+            {progress !== undefined && (
+              <Progress
+                value={progress * 100}
+                aria-label={str(item.label)}
+                className={cn("w-20", level && LEVEL_BAR[level])}
+              />
+            )}
+            {level && progress === undefined && (
+              <span
+                className={cn("size-2 rounded-full", LEVEL[level])}
+                aria-hidden
+              />
+            )}
+            <dd className="tabular-nums">{str(item.value)}</dd>
+          </div>
+        )
+      })}
+    </dl>
+  )
+}
+
+function LinkPreview({ block }: { block: Block }) {
+  const url = https(block.url)
+  if (!url) throw new Error("not an https link")
+  const site = opt(block.site) ?? new URL(url).hostname
+  return (
+    <a
+      data-slot="page-link"
+      href={url}
+      target="_blank"
+      rel="noreferrer"
+      className="flex flex-col"
+    >
+      <span className="terminal-link underline">{opt(block.title) ?? url}</span>
+      <span className="text-caption text-muted-foreground">{site}</span>
+    </a>
+  )
+}
+
+function Sources({ items }: { items: Record<string, unknown>[] }) {
+  return (
+    <div data-slot="page-sources" className="flex flex-wrap gap-2">
+      {items.map((item, i) => {
+        const url = https(item.url)
+        return url ? (
+          <Badge
+            key={i}
+            variant="outline"
+            render={<a href={url} target="_blank" rel="noreferrer" />}
+          >
+            {str(item.label)}
+          </Badge>
+        ) : (
+          <Badge key={i} variant="outline">
+            {str(item.label)}
+          </Badge>
+        )
+      })}
+    </div>
+  )
+}
+
+function Options({
+  options,
+  resolve,
+}: {
+  options: Block[]
+  resolve: ResolvePicture
+}) {
+  return (
+    <div
+      data-slot="page-options"
+      className="-mx-(--gutter) flex snap-x snap-mandatory scroll-px-(--gutter) gap-6 overflow-x-auto px-(--gutter) sm:mx-0 sm:grid sm:auto-cols-fr sm:grid-flow-col sm:overflow-visible sm:px-0"
+    >
+      {options.map((option, i) => {
+        let name: string
+        try {
+          name = str(option.name)
+        } catch {
+          return (
+            <div key={i} className="w-4/5 shrink-0 snap-start sm:w-auto">
+              <Unknown block={option} />
+            </div>
+          )
+        }
+        const points = Array.isArray(option.points)
+          ? option.points.filter((p) => typeof p === "string")
+          : []
+        return (
+          <section
+            key={i}
+            className="flex w-4/5 shrink-0 snap-start flex-col gap-3 sm:w-auto"
+          >
+            {option.image !== undefined && (
+              <Picture
+                src={option.image}
+                alt={name}
+                resolve={resolve}
+                className="aspect-4/3 w-full rounded-control"
+              />
+            )}
+            <h3 className="flex items-center gap-2 font-medium">
+              {name}
+              {option.pick === true && <Badge>Pick</Badge>}
+            </h3>
+            {opt(option.summary) && (
+              <p className="text-muted-foreground">{opt(option.summary)}</p>
+            )}
+            {points.length > 0 && (
+              <ul className="flex list-disc flex-col gap-1 pl-6">
+                {points.map((point, p) => (
+                  <li key={p}>{point}</li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+function Unknown({ block }: { block: unknown }) {
+  return (
+    <pre
+      data-slot="page-unknown"
+      className="overflow-x-auto rounded-control bg-muted p-4 text-caption"
+    >
+      {JSON.stringify(block, null, 2)}
+    </pre>
+  )
+}
