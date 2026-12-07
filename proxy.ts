@@ -17,7 +17,8 @@ const STATIC = join(/* turbopackIgnore: true */ process.cwd(), ".next")
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl
 
-  if (pathname === "/" || pathname === "/healthz" || pathname === "/mcp") return NextResponse.next()
+  if (pathname === "/" || pathname === "/healthz" || pathname === "/mcp")
+    return NextResponse.next()
 
   // This build's own files. The old site is a Next app too, so the prefix alone
   // does not say whose a file is.

@@ -13,25 +13,42 @@ const LIMIT = 32 * 1024 * 1024
 const digest = (value: string) => createHash("sha256").update(value).digest()
 
 function allowed(request: Request) {
-  const got = /^Bearer (.+)$/.exec(request.headers.get("authorization") ?? "")?.[1]
+  const got = /^Bearer (.+)$/.exec(
+    request.headers.get("authorization") ?? ""
+  )?.[1]
   return Boolean(TOKEN && got && timingSafeEqual(digest(got), digest(TOKEN)))
 }
 
 async function handle(request: Request) {
   if (!TOKEN)
-    return Response.json({ error: "MCP is off: DEV_TOKEN is not set on the server." }, { status: 503 })
+    return Response.json(
+      { error: "MCP is off: DEV_TOKEN is not set on the server." },
+      { status: 503 }
+    )
   if (!allowed(request))
-    return Response.json({ error: "Send Authorization: Bearer <token>." }, { status: 401 })
+    return Response.json(
+      { error: "Send Authorization: Bearer <token>." },
+      { status: 401 }
+    )
   if (request.method !== "POST")
     return Response.json({ error: "POST JSON-RPC to /mcp." }, { status: 405 })
   const body = await readLimited(request)
   if (body === null)
-    return Response.json({ error: "A request is 32 MiB at most. Split the files over more put calls." }, { status: 413 })
+    return Response.json(
+      {
+        error:
+          "A request is 32 MiB at most. Split the files over more put calls.",
+      },
+      { status: 413 }
+    )
   let parsedBody: unknown
   try {
     parsedBody = JSON.parse(body)
   } catch {
-    return Response.json({ error: "The body must be JSON-RPC." }, { status: 400 })
+    return Response.json(
+      { error: "The body must be JSON-RPC." },
+      { status: 400 }
+    )
   }
 
   // Each request gets its own server and transport: no session lives between two calls.

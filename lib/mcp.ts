@@ -92,11 +92,18 @@ export function makeServer() {
       if (file !== undefined) {
         const files = await filesOf(id)
         if (!files.includes(file))
-          throw new StoreError(`${id} has no file ${file}. Its files: ${files.join(", ") || "none"}.`)
+          throw new StoreError(
+            `${id} has no file ${file}. Its files: ${files.join(", ") || "none"}.`
+          )
         const path = join(pageDir(id), file)
         return TEXT.test(file)
           ? text({ id, file, content: await readFile(path, "utf8") })
-          : text({ id, file, bytes: (await stat(path)).size, url: `${SITE}/${id}/${file}` })
+          : text({
+              id,
+              file,
+              bytes: (await stat(path)).size,
+              url: `${SITE}/${id}/${file}`,
+            })
       }
       const stored = await readStored(id)
       if (!stored) throw new StoreError(`There is no page ${id}. Call list.`)
@@ -118,7 +125,10 @@ export function makeServer() {
         "Create or replace a page from its Markdown source. It is public at once. The result lists what to fix; the page is stored either way.",
       inputSchema: {
         id,
-        source: z.string().max(1_000_000).describe("The page: front matter, then the body."),
+        source: z
+          .string()
+          .max(1_000_000)
+          .describe("The page: front matter, then the body."),
       },
     },
     guard(async ({ id, source }: { id: string; source: string }) => {
@@ -144,7 +154,9 @@ export function makeServer() {
         files: z
           .array(
             z.object({
-              name: z.string().describe("A name like viewer.html or ax3000.jpg."),
+              name: z
+                .string()
+                .describe("A name like viewer.html or ax3000.jpg."),
               content: z.string(),
               base64: z.boolean().optional(),
             })

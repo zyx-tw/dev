@@ -7,7 +7,8 @@ token=smoke-$RANDOM$RANDOM
 pages=$(mktemp -d)
 cp -r examples/. "$pages"
 chmod -R a+rwX "$pages"
-trap 'docker logs $name; docker rm -f $name >/dev/null; rm -rf "$pages"' EXIT
+# The container writes as uid 1000, so it also deletes what it wrote.
+trap 'docker logs $name; docker exec $name sh -c "rm -rf /data/pages/*"; docker rm -f $name >/dev/null; rm -rf "$pages"' EXIT
 docker run -d --name $name -p 127.0.0.1:3997:8080 -e DEV_TOKEN=$token \
   -v "$pages:/data/pages" ghcr.io/zyx-tw/dev:ci >/dev/null
 base=http://127.0.0.1:3997
