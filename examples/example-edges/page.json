@@ -1,0 +1,103 @@
+{
+  "v": 1,
+  "layout": "article",
+  "title": "Example canvas",
+  "blocks": [
+    {
+      "id": "goal",
+      "type": "text",
+      "title": "Goal",
+      "md": "One plane for every device in the room, behind one router."
+    },
+    {
+      "id": "net",
+      "type": "diagram",
+      "title": "Network",
+      "spec": {
+        "v": 1,
+        "nodes": [
+          {
+            "id": "hex",
+            "col": 0,
+            "title": "MikroTik router",
+            "rows": [
+              "lan: 192.168.1.1/24"
+            ]
+          },
+          {
+            "id": "sw1",
+            "col": 1,
+            "title": "Switch 1"
+          }
+        ],
+        "edges": [
+          {
+            "from": "hex",
+            "to": "sw1"
+          }
+        ]
+      }
+    },
+    {
+      "id": "cost",
+      "type": "stats",
+      "title": "Cost",
+      "items": [
+        {
+          "label": "Router",
+          "value": "NT$4,200"
+        },
+        {
+          "label": "Switches",
+          "value": "NT$3,600"
+        }
+      ]
+    },
+    {
+      "id": "demo",
+      "type": "frame",
+      "title": "Live map",
+      "src": "/example-canvas",
+      "h": 480
+    },
+    {
+      "id": "open",
+      "type": "button",
+      "label": "Open the full map",
+      "href": "/example-compare"
+    },
+    {
+      "type": "text",
+      "col": 3,
+      "md": "## Notes\n\nA block with no id is b6."
+    }
+  ],
+  "edges": [
+    {
+      "from": "goal",
+      "to": "net",
+      "label": "draws"
+    },
+    {
+      "from": "goal",
+      "to": "cost"
+    },
+    {
+      "from": "net",
+      "to": "demo"
+    },
+    {
+      "from": "net",
+      "to": "open"
+    },
+    {
+      "from": "open",
+      "to": "/example-compare",
+      "dashed": true
+    },
+    {
+      "from": "cost",
+      "to": "/tui-ideas.html"
+    }
+  ]
+}

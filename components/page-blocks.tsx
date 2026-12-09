@@ -23,6 +23,7 @@ import remarkGfm from "remark-gfm"
 
 import { cn } from "../lib/utils"
 import { Badge } from "./ui/badge"
+import { Button } from "./ui/button"
 import { Progress } from "./ui/progress"
 import {
   Table,
@@ -52,6 +53,36 @@ export type ResolvePicture = (src: string) => string | null
 
 export const devPictures: ResolvePicture = (src) =>
   src.startsWith("https://dev.zyx.tw/") ? src : null
+
+/**
+ * Where a `frame` points and how it runs. `sandbox` null runs the page with
+ * its own origin rules; a string is the iframe's sandbox. Null draws the
+ * link card. The default embeds https pages only, sandboxed.
+ */
+export type ResolveFrame = (
+  src: string
+) => { url: string; sandbox: string | null } | null
+
+/** Where a `button` goes: an https URL, or a path the app allows. */
+export type ResolveHref = (href: string) => string | null
+
+export const httpsFrames: ResolveFrame = (src) =>
+  src.startsWith("https://")
+    ? {
+        url: src,
+        sandbox: "allow-scripts allow-same-origin allow-popups allow-forms",
+      }
+    : null
+
+export const httpsHrefs: ResolveHref = (href) =>
+  href.startsWith("https://") ? href : null
+
+/** How the app resolves a page's addresses. Every field has a safe default. */
+export type Resolvers = {
+  resolve?: ResolvePicture
+  resolveFrame?: ResolveFrame
+  resolveHref?: ResolveHref
+}
 
 const ICONS: Record<string, LucideIcon> = {
   sun: Sun,
@@ -87,11 +118,12 @@ export function PageBlocks({
   blocks,
   layout = "article",
   resolve = devPictures,
+  resolveFrame,
+  resolveHref,
   className,
-}: {
+}: Resolvers & {
   blocks: Block[]
   layout?: PageLayout
-  resolve?: ResolvePicture
   className?: string
 }) {
   // Consecutive options are one row of a comparison.
@@ -111,10 +143,12 @@ export function PageBlocks({
         Array.isArray(group) ? (
           <Options key={i} options={group} resolve={resolve} />
         ) : (
-          <BlockView
+          <PageBlock
             key={i}
             block={group}
             resolve={resolve}
+            resolveFrame={resolveFrame}
+            resolveHref={resolveHref}
             sortable={layout === "table"}
           />
         )
@@ -123,14 +157,24 @@ export function PageBlocks({
   )
 }
 
-function BlockView({
+/**
+ * One block, as the page, the canvas and a reading page draw it. `live`
+ * false makes a frame or a diagram a still preview that takes no input
+ * (the canvas); `fill` lets them fill the height their parent sets.
+ */
+export function PageBlock({
   block,
-  resolve,
-  sortable,
-}: {
+  resolve = devPictures,
+  resolveFrame = httpsFrames,
+  resolveHref = httpsHrefs,
+  sortable = false,
+  live = true,
+  fill = false,
+}: Resolvers & {
   block: Block
-  resolve: ResolvePicture
-  sortable: boolean
+  sortable?: boolean
+  live?: boolean
+  fill?: boolean
 }) {
   // A known type with fields it cannot draw is shown as code, like an unknown one.
   if (!drawable(block)) return <Unknown block={block} />
@@ -149,6 +193,35 @@ function BlockView({
       return <LinkPreview block={block} />
     case "sources":
       return <Sources items={list(block.items)} />
+    case "option":
+      return <Options options={[block]} resolve={resolve} />
+    case "button":
+      return (
+        <ButtonBlock
+          label={str(block.label)}
+          href={resolveHref(str(block.href))}
+        />
+      )
+    case "frame":
+      return (
+        <FrameBlock
+          src={str(block.src)}
+          title={opt(block.title)}
+          embed={block.embed !== false}
+          resolveFrame={resolveFrame}
+          live={live}
+          fill={fill}
+        />
+      )
+    case "diagram":
+      return (
+        <DiagramBlock
+          spec={block.spec}
+          title={opt(block.title)}
+          live={live}
+          fill={fill}
+        />
+      )
   }
   return <Unknown block={block} />
 }
@@ -197,6 +270,18 @@ function drawable(block: Block): boolean {
         objects(block.items) &&
         list(block.items).every((item) => isString(item.label))
       )
+    case "option":
+      return isString(block.name)
+    case "button":
+      return (
+        isString(block.label) &&
+        isString(block.href) &&
+        /^(https:\/\/|\/)/.test(block.href as string)
+      )
+    case "frame":
+      return isString(block.src)
+    case "diagram":
+      return isObject(block.spec)
     default:
       return false
   }
@@ -636,3 +721,125 @@ function Unknown({ block }: { block: unknown }) {
     </pre>
   )
 }
+
+function ButtonBlock({ label, href }: { label: string; href: string | null }) {
+  if (!href) return <span className="text-muted-foreground">{label}</span>
+  const external = href.startsWith("https://")
+  // Outlined: a page may hold several, and none is its one main action.
+  return (
+    <Button
+      data-slot="page-button"
+      variant="outline"
+      nativeButton={false}
+      className="w-fit"
+      render={
+        <a
+          href={href}
+          {...(external ? { target: "_blank", rel: "noreferrer" } : {})}
+        />
+      }
+    >
+      {label}
+    </Button>
+  )
+}
+
+/**
+ * A web page inside the page. A page that cannot be embedded, or one the app
+ * does not resolve, is a link card instead.
+ */
+function FrameBlock({
+  src,
+  title,
+  embed,
+  resolveFrame,
+  live,
+  fill,
+}: {
+  src: string
+  title?: string
+  embed: boolean
+  resolveFrame: ResolveFrame
+  live: boolean
+  fill: boolean
+}) {
+  const target = resolveFrame(src)
+  if (!target) return <span className="text-muted-foreground">{src}</span>
+  if (!embed)
+    return (
+      <a
+        data-slot="page-frame-link"
+        href={target.url}
+        target="_blank"
+        rel="noreferrer"
+        className="flex flex-col gap-1 rounded-control bg-muted p-4 transition-colors duration-state hover:bg-muted/70"
+      >
+        <span className="font-medium">{title || hostOf(target.url)}</span>
+        <span className="truncate text-caption text-muted-foreground">
+          {target.url}
+        </span>
+      </a>
+    )
+  return (
+    <iframe
+      data-slot="page-frame"
+      src={target.url}
+      title={title || src}
+      loading="lazy"
+      {...(target.sandbox === null ? {} : { sandbox: target.sandbox })}
+      allow="fullscreen"
+      tabIndex={live ? undefined : -1}
+      className={cn(
+        "block w-full rounded-inner border-0 bg-muted",
+        fill ? "h-full" : "aspect-video",
+        !live && "pointer-events-none select-none"
+      )}
+    />
+  )
+}
+
+function hostOf(url: string) {
+  try {
+    return new URL(url, "https://dev.zyx.tw").host
+  } catch {
+    return url
+  }
+}
+
+/**
+ * A Diagram v1 picture, drawn by the published runtime in a sandboxed frame,
+ * so a block and a diagram page look the same. Still (`live` false) it shows
+ * the whole picture; live it pans and zooms.
+ */
+function DiagramBlock({
+  spec,
+  title,
+  live,
+  fill,
+}: {
+  spec: unknown
+  title?: string
+  live: boolean
+  fill: boolean
+}) {
+  // `<\/` keeps a string in the spec from closing the script tag.
+  const json = JSON.stringify(spec).replace(/<\//g, "<\\/")
+  const doc = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body><script type="application/json" id="diagram"${live ? "" : ' data-view="preview"'}>${json}</script><script src="${DIAGRAM_RUNTIME}"></script>`
+  return (
+    <iframe
+      data-slot="page-diagram"
+      srcDoc={doc}
+      title={title || "Diagram"}
+      sandbox="allow-scripts"
+      loading="lazy"
+      tabIndex={live ? undefined : -1}
+      className={cn(
+        "block w-full rounded-inner border-0",
+        fill ? "h-full" : "aspect-video",
+        !live && "pointer-events-none select-none"
+      )}
+    />
+  )
+}
+
+const DIAGRAM_RUNTIME = "https://ui.zyx.tw/canvas/v1.js"

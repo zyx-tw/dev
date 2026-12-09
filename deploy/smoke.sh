@@ -22,7 +22,15 @@ probe() {
 }
 probe /healthz 200
 probe / 200
-for layout in article compare table deck canvas blank; do probe /example-$layout 200; done
+for layout in article compare table deck canvas blank edges; do probe /example-$layout 200; done
+probe "/example-edges?b=goal" 200
+probe /example-edges.md 200
+curl -s "$base/example-edges.json" | grep -q '"edges"'
+# An open page asks with the tag it has; nothing changed is a 304.
+tag=$(curl -sI "$base/example-edges.json" | tr -d '\r' | awk 'tolower($1)=="etag:"{sub(/^[^ ]+ /,""); print}')
+code=$(curl -s -o /dev/null -w '%{http_code}' -H "if-none-match: $tag" "$base/example-edges.json")
+echo "etag $tag -> $code"
+test "$code" = 304
 probe /example-article.json 200
 probe /example-article.md 200
 probe /example-compare/ax3000.jpg 200
@@ -65,6 +73,20 @@ grep -qF '\"problems\": []' <<<"$out"
 probe /smoke-page 200
 curl -s "$base/smoke-page.json" | grep -q '"title":"Smoke"'
 echo "/mcp write ok"
+# A page written as its tree, then one block and one edge changed by edit.
+tree='{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"write","arguments":{"id":"smoke-tree","page":{"v":1,"title":"Tree","blocks":[{"id":"a","type":"text","md":"A"},{"id":"b","type":"text","md":"B"}],"edges":[{"from":"a","to":"b"}]}}}}'
+out=$(rpc -H "authorization: Bearer $token" -d "$tree")
+grep -qF '\"problems\": []' <<<"$out" || { echo "$out"; exit 1; }
+edit='{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"edit","arguments":{"id":"smoke-tree","set":[{"id":"c","type":"button","label":"Go","href":"/smoke-page"}],"link":[{"from":"b","to":"c"}],"unlink":[{"from":"a","to":"b"}]}}}'
+out=$(rpc -H "authorization: Bearer $token" -d "$edit")
+grep -qF '\"problems\": []' <<<"$out" || { echo "$out"; exit 1; }
+curl -s "$base/smoke-tree.json" | grep -q '"edges":\[{"from":"b","to":"c"}\]'
+probe /smoke-tree 200
+echo "/mcp write page and edit ok"
+# An edge to nothing is a problem the writer is told about.
+out=$(rpc -H "authorization: Bearer $token" -d '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"edit","arguments":{"id":"smoke-tree","link":[{"from":"a","to":"nope"}]}}}')
+grep -q 'not a block on this page' <<<"$out"
+echo "bad edge reported"
 # What the tools refuse. Each refusal is a tool error and writes nothing.
 refused() {
   out=$(rpc -H "authorization: Bearer $token" -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}")

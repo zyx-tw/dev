@@ -1,0 +1,217 @@
+/**
+ * Where a page's blocks go on the canvas, and where its edges lead. The page
+ * format's SPEC.md (registry/zyx/page),
+ * "Canvas", is the contract. No DOM and no dependencies: renderers, the
+ * dev.zyx.tw write check and the tests share it. Heights are the renderer's,
+ * since only it can measure a block.
+ */
+
+/** A block of a page tree; its fields are in the page schema. */
+export type Block = { type: string; [field: string]: unknown }
+
+/** What placing needs from a page tree. */
+export type CanvasPage = {
+  blocks: Block[]
+  layout?: string
+  edges?: unknown
+}
+
+export const BLOCK_ID = /^[a-z0-9-]{1,64}$/
+
+/** Default canvas widths by block type, in px. */
+const WIDTHS: Record<string, number> = {
+  text: 480,
+  table: 640,
+  images: 640,
+  diagram: 640,
+  frame: 800,
+}
+
+export type Target =
+  /** A block on this page. */
+  | { kind: "block"; id: string }
+  /** Another page, or a block on it. */
+  | { kind: "page"; page: string; block?: string }
+  /** Any other path on dev.zyx.tw, such as an old file. */
+  | { kind: "path"; path: string }
+
+export type Placed = {
+  id: string
+  /** Its place in the list, from 0: the order on a phone and in reading. */
+  index: number
+  col: number
+  /** Its width on the canvas, in px. */
+  w: number
+  /** Its height on the canvas: a frame's (500 unless it says), a diagram's when it says. */
+  h?: number
+  title: string
+  block: Block
+}
+
+export type PlacedEdge = {
+  from: string
+  to: Target
+  /** The edge's `to` as written: the key for the page card it ends at. */
+  raw: string
+  label?: string
+  dashed?: boolean
+}
+
+export type Placement = {
+  blocks: Placed[]
+  edges: PlacedEdge[]
+  /** What the writer should fix. The page still draws. */
+  problems: string[]
+}
+
+/** A block's id: its own, or `b<n>` with n its place from 1. */
+export function blockId(block: Block, index: number): string {
+  return typeof block.id === "string" && BLOCK_ID.test(block.id)
+    ? block.id
+    : `b${index + 1}`
+}
+
+/** What a block is called in a list, on the canvas and on its reading page. */
+export function blockTitle(block: Block): string {
+  if (typeof block.title === "string" && block.title.trim()) return block.title
+  if (block.type === "option" && typeof block.name === "string")
+    return block.name
+  if (block.type === "button" && typeof block.label === "string")
+    return block.label
+  if (block.type === "link" && typeof block.url === "string")
+    return block.url.replace(/^https:\/\//, "")
+  if (block.type === "text" && typeof block.md === "string") {
+    // Only a heading that opens the text names it.
+    const heading = /^#{1,6}\s+(.+)$/.exec(
+      block.md.trimStart().split("\n")[0] ?? ""
+    )
+    if (heading?.[1]) return heading[1].trim()
+  }
+  return ""
+}
+
+/** Reads an edge's `to`. Null when it names nothing a renderer can draw. */
+export function target(to: string): Target | null {
+  if (BLOCK_ID.test(to)) return { kind: "block", id: to }
+  if (!to.startsWith("/") || to.startsWith("//") || /\s/.test(to)) return null
+  const page = /^\/([a-z0-9-]{1,64})(?:#([a-z0-9-]{1,64}))?$/.exec(to)
+  if (page?.[1]) return { kind: "page", page: page[1], block: page[2] }
+  return to.includes("#") ? null : { kind: "path", path: to }
+}
+
+function int(value: unknown, min: number, max: number): number | undefined {
+  return typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= min &&
+    value <= max
+    ? value
+    : undefined
+}
+
+export function place(page: CanvasPage): Placement {
+  const problems: string[] = []
+  const seen = new Map<string, number>()
+
+  const blocks: Placed[] = page.blocks.map((block, index) => {
+    let id = blockId(block, index)
+    if (block.id !== undefined && id !== block.id)
+      problems.push(
+        `Block ${index + 1}: id ${JSON.stringify(block.id)} is not [a-z0-9-]{1,64}; it is ${id}.`
+      )
+    if (seen.has(id)) {
+      problems.push(
+        `Block ${index + 1}: id ${id} is taken by block ${seen.get(id)! + 1}; it is b${index + 1}.`
+      )
+      id = `b${index + 1}`
+    }
+    seen.set(id, index)
+    // A frame has no height of its own: 500px unless it says.
+    const h =
+      block.type === "frame"
+        ? (int(block.h, 120, 1200) ?? 500)
+        : block.type === "diagram"
+          ? int(block.h, 120, 1200)
+          : undefined
+    return {
+      id,
+      index,
+      col: 0,
+      w: int(block.w, 240, 1600) ?? WIDTHS[block.type] ?? 320,
+      h,
+      title: blockTitle(block),
+      block,
+    }
+  })
+
+  const byId = new Map(blocks.map((b) => [b.id, b]))
+  const edges: PlacedEdge[] = []
+  const raw = Array.isArray(page.edges) ? page.edges : []
+  if (page.edges !== undefined && !Array.isArray(page.edges))
+    problems.push("edges must be a list.")
+
+  raw.forEach((edge: unknown, i) => {
+    const at = `Edge ${i + 1}`
+    if (typeof edge !== "object" || edge === null) {
+      problems.push(`${at}: not an object.`)
+      return
+    }
+    const { from, to, label, dashed } = edge as Record<string, unknown>
+    if (typeof from !== "string" || !byId.has(from)) {
+      problems.push(
+        `${at}: from ${JSON.stringify(from)} is not a block on this page. It is not drawn.`
+      )
+      return
+    }
+    const resolved = typeof to === "string" ? target(to) : null
+    if (!resolved) {
+      problems.push(
+        `${at}: to ${JSON.stringify(to)} is not a block id, /<page>, /<page>#<block> or a /path. It is not drawn.`
+      )
+      return
+    }
+    if (resolved.kind === "block" && !byId.has(resolved.id)) {
+      problems.push(
+        `${at}: to ${resolved.id} is not a block on this page; write /<page> for another page. It is not drawn.`
+      )
+      return
+    }
+    edges.push({
+      from,
+      to: resolved,
+      raw: to as string,
+      ...(typeof label === "string" && label ? { label } : {}),
+      ...(dashed === true ? { dashed: true } : {}),
+    })
+  })
+
+  // Columns: a written col wins. Otherwise 1 right of the furthest block
+  // before it in the list with an edge to it, or 0. Only earlier blocks count,
+  // so a cycle cannot push columns forever.
+  const into = new Map<string, string[]>()
+  for (const e of edges)
+    if (e.to.kind === "block")
+      into.set(e.to.id, [...(into.get(e.to.id) ?? []), e.from])
+
+  let option = -1
+  for (const b of blocks) {
+    const written = int(b.block.col, 0, 1000)
+    if (written !== undefined) {
+      b.col = written
+      option = -1
+      continue
+    }
+    if (page.layout === "compare" && b.block.type === "option") {
+      // A run of options takes one column each.
+      option = option < 0 ? 0 : option + 1
+      b.col = option
+      continue
+    }
+    option = -1
+    const sources = (into.get(b.id) ?? [])
+      .map((id) => byId.get(id)!)
+      .filter((s) => s.index < b.index)
+    b.col = sources.length ? Math.max(...sources.map((s) => s.col)) + 1 : 0
+  }
+
+  return { blocks, edges, problems }
+}
