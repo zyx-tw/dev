@@ -15,11 +15,12 @@ Rules for changing this repository.
 ## Layout
 
 - `proxy.ts`: decides who answers a path. The home, `/healthz`, existing pages (`/<id>`, `/<id>.json`, `/<id>.md`, `/<id>/<file>`) and this build's `/_next/static` files are this app; every other path goes to the old site's files at `LEGACY_ORIGIN`.
-- `app/[id]/page.tsx`: draws a page by its layout. `app/[id]/[file]/route.ts` serves the tree, the source and the files stored with a page.
-- `lib/pages.ts`: pages on disk, `<PAGES_DIR>/<id>/page.md` plus their files. `lib/names.ts`: the id and file name rules and the picture rule.
-- `lib/page/parse.ts` and `components/page-blocks.tsx` come from ui.zyx.tw (`@zyx/page-format`, `@zyx/page-blocks`). Change them in zyx-tw/ui first, then copy them here.
-- `app/mcp/route.ts` and `lib/mcp.ts`: the MCP tools (list, read, write, put, remove) behind `DEV_TOKEN`. `lib/store.ts` is the only code that writes to `PAGES_DIR`; `lib/check.ts` says what a page should fix.
-- A diagram page (network map, architecture diagram) is a `canvas` page whose HTML holds a Diagram v1 spec and loads `https://ui.zyx.tw/canvas/v1.js`. The runtime and its rules live in zyx-tw/ui (`registry/zyx/canvas/`); this app adds nothing for it.
+- `app/[id]/page.tsx`: draws a page. Every layout but canvas and blank is a page canvas (`components/page-screen.tsx`): blocks as cards with the lines between them, a list on a phone, and one block's reading page at `/<id>?b=<block>`. An open page asks `/<id>.json` every 2.5 s (ETag, 304) and redraws after a write. `app/page.tsx` is the home map: one card per page that is not a draft, lines between pages (`lib/map.ts`).
+- `app/[id]/[file]/route.ts` serves the tree, the source and the files stored with a page.
+- `lib/pages.ts`: pages on disk, `<PAGES_DIR>/<id>/page.json` (the tree) or `page.md` (Markdown), plus their files. `lib/page/tree.ts` reads a JSON page. `lib/names.ts`: the id and file name rules and the picture rule.
+- `lib/page/parse.ts`, `lib/page-place.ts`, `components/page-blocks.tsx` and `components/page-canvas.tsx` come from ui.zyx.tw (`@zyx/page-format`, `@zyx/page-blocks`, `@zyx/page-canvas`). Change them in zyx-tw/ui first, then copy them here.
+- `app/mcp/route.ts` and `lib/mcp.ts`: the MCP tools (list, read, write, edit, put, remove) behind `DEV_TOKEN`. `lib/store.ts` is the only code that writes to `PAGES_DIR`; `lib/check.ts` says what a page should fix.
+- A network map or architecture diagram is a `diagram` block holding a Diagram v1 spec; the runtime (`https://ui.zyx.tw/canvas/v1.js`) and its rules live in zyx-tw/ui (`registry/zyx/canvas/`). Older diagram pages are `canvas` pages whose HTML loads it, and keep working.
 - `examples/`: one page per layout, the fixture of `deploy/smoke.sh`. Real pages live on the service, in its page directory.
 
 ## Rules
@@ -30,4 +31,6 @@ Rules for changing this repository.
 4. Pages are not in the image. Nothing in the app writes to `PAGES_DIR` except `lib/store.ts`, which the MCP tools call.
 5. A change passes `bunx prettier --check`, `bun run lint`, `bun run typecheck` and `bash deploy/smoke.sh` against the built image.
 6. `proxyClientMaxBodySize` in `next.config.ts` stays above the /mcp limit: the proxy cuts a longer body without an error.
-7. The old files keep their old origin rules: they are served as they were, without the CSP `sandbox` of rule 2, because many load their own assets and scripts from this host.
+7. A frame block runs a page's own HTML file with the `sandbox` of rule 2, a path on this site with none (old pages load their scripts and fonts from this host, and an opaque origin breaks them), and an https page with its own origin (`allow-same-origin` is safe there: it is another site already).
+8. Two ways to change a page. Content (pages, demos, reports) goes through the MCP tools and is live at once, no PR. A live demo in fde mode is a `draft: true` page written over MCP while the reader watches it update; a demo that needs its own server stays on the fde sandbox and the page links to it (Chrome blocks a public page from framing a tailnet address). Saving the demo means writing it without `draft`. The framework (this repo, the page format, the components) goes through PR, CI, deploy and a screenshot check.
+9. The old files keep their old origin rules: they are served as they were, without the CSP `sandbox` of rule 2, because many load their own assets and scripts from this host.

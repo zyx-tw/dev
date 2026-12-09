@@ -6,13 +6,17 @@ import { z } from "zod"
 
 import { problems } from "@/lib/check"
 import { parsePage } from "@/lib/page/parse"
-import { listStored, readStored } from "@/lib/pages"
+import { readTree, type Tree } from "@/lib/page/tree"
+import { blockId, place } from "@/lib/page-place"
+import { listStored, readStored, SOURCES, type Stored } from "@/lib/pages"
 import {
   filesOf,
   pageDir,
   removePage,
   StoreError,
   writeFiles,
+  updateSource,
+  writeSource,
 } from "@/lib/store"
 
 // Linear on purpose: a nested repeat overflows the stack on a few MB.
@@ -21,18 +25,23 @@ const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/
 const SITE = process.env.PUBLIC_URL || "https://dev.zyx.tw"
 const TEXT = /\.(html|svg|json)$/
 
-const INSTRUCTIONS = `dev.zyx.tw shows pages that you write in Markdown. A page is public at ${SITE}/<id> as soon as write stores it.
+const INSTRUCTIONS = `dev.zyx.tw shows pages that you write. A page is public at ${SITE}/<id> as soon as write stores it, and an open page updates within a few seconds of every write.
 
-A page is a Markdown file: front matter, then a body.
-- Front matter: flat key: value lines. v: 1, layout, title, and deck or src where the layout needs one.
-- Layouts: article (blocks top to bottom), compare (2 to 7 option blocks side by side), table (text, then exactly 1 table block), deck (deck: a slide.zyx.tw deck name), canvas (src: an HTML file, drawn full-bleed under the title), blank (src: an HTML file that is the whole page).
-- Blocks: a fence opened by \`\`\`kilo holds one JSON object with a string type: text {md}, images {items: [{src, alt?, caption?}]}, table {columns, rows, caption?}, card {title, subtitle?, value?, image?, icon?, href?}, stats {items: [{label, value, icon?, level?, progress?}]}, link {url, title?, site?}, sources {items: [{label, url?}]}, option {name, image?, summary?, points?, pick?}.
-- A network map or an architecture diagram is a canvas page that holds a Diagram v1 spec (JSON: nodes, buses, edges, groups) and loads https://ui.zyx.tw/canvas/v1.js. Never hand-write the SVG. Read the rules first: https://github.com/zyx-tw/ui/blob/main/registry/zyx/canvas/SPEC.md
-- Everything between kilo fences is Markdown. A Markdown image does not load: put pictures in an images block.
-- Pictures are files stored with the page (put them) or https://dev.zyx.tw/ URLs.
-- The full format: https://github.com/zyx-tw/ui/blob/main/registry/zyx/page/SPEC.md
+Every page is a canvas: blocks are cards on a dot grid, edges are lines between them and to other pages. A phone shows the same blocks as a list, and a click opens one block as a reading page (${SITE}/<id>?b=<block>).
 
-Work loop: put the files a page uses, write the page, read the problems write returns, fix them, write again. Pick an id that says what the page is, with the date: router-compare-1207.`
+Write a page as its tree, JSON:
+{ "v": 1, "title": "Router plan", "blocks": [ { "id": "goal", "type": "text", "title": "Goal", "md": "..." }, ... ], "edges": [ { "from": "goal", "to": "cost", "label": "costs" } ] }
+- Every block may have id ([a-z0-9-]{1,64}; without one it is b<n>), title (its name on the card, in the list and on its reading page), col (its column, from 0), w (width in px, 240 to 1600) and h (height: frame and diagram only).
+- Do not write coordinates. A block without col goes one column right of the furthest earlier block with an edge to it, else column 0; a column runs top to bottom in list order. The list order is the reading order on a phone.
+- Blocks: text {md}, images {items: [{src, alt?, caption?}]}, table {columns, rows, caption?}, card {title, subtitle?, value?, image?, icon?, href?}, stats {items: [{label, value, icon?, level?, progress?}]}, link {url, title?, site?}, sources {items: [{label, url?}]}, option {name, image?, summary?, points?, pick?}, button {label, href}, frame {src, embed?}, diagram {spec}.
+- An edge goes from a block id to a block id on the page, another page (/wiselab-net), a block on another page (/wiselab-net#hex) or a path on dev.zyx.tw (/tui-ideas.html). label and dashed are optional.
+- A frame shows a web page inside the block: a file stored with the page (demo.html, put it first), a path on dev.zyx.tw or an https URL.
+- A diagram's spec is a Diagram v1 spec (nodes, buses, edges, groups): a network map or an architecture diagram. Never hand-write the SVG. Read the rules first: https://github.com/zyx-tw/ui/blob/main/registry/zyx/canvas/SPEC.md
+- draft: true keeps a page off the home map while you work on it.
+- A Markdown image does not load: put pictures in an images block. Pictures are files stored with the page (put them) or https://dev.zyx.tw/ URLs.
+- A page may also be written as Markdown with kilo blocks (source); it has no edges. The full format: https://github.com/zyx-tw/ui/blob/main/registry/zyx/page/SPEC.md
+
+Work loop: put the files a page uses, write the page, read the problems write returns, fix them. Change one block or one edge with edit instead of writing the whole page again. Pick an id that says what the page is, with the date: router-compare-1207.`
 
 const text = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
@@ -115,9 +124,11 @@ export function makeServer() {
       return text({
         id,
         url: `${SITE}/${id}`,
-        source: stored.source,
+        ...(stored.kind === "page.json"
+          ? { page: stored.page }
+          : { source: stored.source }),
         files,
-        problems: problems(stored.source, parsePage(stored.source), files),
+        problems: storedProblems(stored, files),
       })
     })
   )
@@ -126,26 +137,96 @@ export function makeServer() {
     "write",
     {
       description:
-        "Create or replace a page from its Markdown source. It is public at once. The result lists what to fix; the page is stored either way.",
+        "Create or replace a page: page (its tree, JSON) or source (Markdown with kilo blocks), not both. It is public at once. The result lists what to fix; the page is stored either way.",
       inputSchema: {
         id,
+        page: z
+          .record(z.string(), z.unknown())
+          .optional()
+          .describe("The page tree: v, title, blocks, edges."),
         source: z
           .string()
           .max(1_000_000)
-          .describe("The page: front matter, then the body."),
+          .optional()
+          .describe("The page as Markdown: front matter, then the body."),
       },
     },
-    guard(async ({ id, source }: { id: string; source: string }) => {
-      await writeFiles(id, [{ name: "page.md", body: Buffer.from(source) }])
-      const files = await filesOf(id)
-      const found = problems(source, parsePage(source), files)
-      return text({
+    guard(
+      async ({
         id,
-        url: `${SITE}/${id}`,
-        problems: found,
-        next: found.length ? "Fix the problems, then write again." : "Done.",
-      })
-    })
+        page,
+        source,
+      }: {
+        id: string
+        page?: Record<string, unknown>
+        source?: string
+      }) => {
+        if ((page === undefined) === (source === undefined))
+          throw new StoreError(
+            "Give page (JSON) or source (Markdown), not both."
+          )
+        if (page !== undefined) return writeTree(id, page)
+        await writeSource(id, "page.md", Buffer.from(source!))
+        const files = await filesOf(id)
+        return written(id, problems(source!, parsePage(source!), files))
+      }
+    )
+  )
+
+  server.registerTool(
+    "edit",
+    {
+      description:
+        "Change part of a page: add or replace blocks by id, remove blocks, add or remove edges. A Markdown page becomes a JSON page. The result lists what to fix.",
+      inputSchema: {
+        id,
+        set: z
+          .array(z.record(z.string(), z.unknown()))
+          .optional()
+          .describe(
+            "Blocks, each with an id: one with an existing id replaces it in place, a new one is added at the end (or after the block named in its after field)."
+          ),
+        remove: z
+          .array(z.string())
+          .optional()
+          .describe("Ids of blocks to remove, with their edges."),
+        link: z
+          .array(z.record(z.string(), z.unknown()))
+          .optional()
+          .describe("Edges to add: {from, to, label?, dashed?}."),
+        unlink: z
+          .array(z.object({ from: z.string(), to: z.string() }))
+          .optional()
+          .describe("Edges to remove, by from and to."),
+        title: z.string().optional(),
+        draft: z.boolean().optional(),
+      },
+    },
+    guard(
+      async (args: {
+        id: string
+        set?: Record<string, unknown>[]
+        remove?: string[]
+        link?: Record<string, unknown>[]
+        unlink?: { from: string; to: string }[]
+        title?: string
+        draft?: boolean
+      }) => {
+        const parsed = await updateSource(args.id, async () => {
+          const stored = await readStored(args.id)
+          if (!stored)
+            throw new StoreError(`There is no page ${args.id}. Write it first.`)
+          const value = edited(stored.page, args)
+          return {
+            kind: "page.json",
+            body: treeBody(value),
+            result: readTree(value),
+          }
+        })
+        const files = await filesOf(args.id)
+        return written(args.id, problems(null, parsed, files))
+      }
+    )
   )
 
   server.registerTool(
@@ -177,7 +258,11 @@ export function makeServer() {
         id: string
         files: { name: string; content: string; base64?: boolean }[]
       }) => {
-        if (files.some(({ name }) => name === "page.md"))
+        if (
+          files.some(({ name }) =>
+            (SOURCES as readonly string[]).includes(name)
+          )
+        )
           throw new StoreError("Write the page itself with write.")
         // Every file is decoded before any is written, so bad base64 writes nothing.
         const bodies = files.map(({ name, content, base64 }) => {
@@ -215,4 +300,95 @@ export function makeServer() {
   )
 
   return server
+}
+
+/** What a stored page should fix, by how it is written. */
+function storedProblems(stored: Stored, files: string[]) {
+  return stored.kind === "page.md"
+    ? problems(stored.source, parsePage(stored.source), files)
+    : problems(null, { page: stored.page, errors: stored.errors }, files)
+}
+
+/** A tree as it is stored, at most 1 MB. */
+function treeBody(value: unknown): Buffer {
+  const body = Buffer.from(JSON.stringify(value, null, 2) + "\n")
+  if (body.length > 1_000_000)
+    throw new StoreError("The page is over 1 MB; put large data in files.")
+  return body
+}
+
+async function writeTree(id: string, value: unknown) {
+  const body = treeBody(value)
+  const parsed = readTree(value)
+  await writeSource(id, "page.json", body)
+  const files = await filesOf(id)
+  return written(id, problems(null, parsed, files))
+}
+
+function written(id: string, found: string[]) {
+  return text({
+    id,
+    url: `${SITE}/${id}`,
+    problems: found,
+    next: found.length ? "Fix the problems, then write again." : "Done.",
+  })
+}
+
+/** The page with an edit applied, as a plain tree to store. */
+function edited(
+  page: Tree,
+  edit: {
+    set?: Record<string, unknown>[]
+    remove?: string[]
+    link?: Record<string, unknown>[]
+    unlink?: { from: string; to: string }[]
+    title?: string
+    draft?: boolean
+  }
+): Record<string, unknown> {
+  // Name every block, so an edit can find blocks written without an id.
+  // Name every block as the canvas does (a repeated id becomes b<n>), so an
+  // edit finds the block the reader sees under that id.
+  const ids = place(page).blocks.map((p) => p.id)
+  let blocks = page.blocks.map((b, i) => ({
+    ...b,
+    id: ids[i] ?? blockId(b, i),
+  }))
+  let edges = (page.edges ?? []).filter(
+    (e): e is Record<string, unknown> => typeof e === "object" && e !== null
+  )
+  for (const block of edit.set ?? []) {
+    if (typeof block.id !== "string" || typeof block.type !== "string")
+      throw new StoreError("Every block in set needs a string id and type.")
+    const { after, ...clean } = block
+    const at = blocks.findIndex((b) => b.id === clean.id)
+    if (at >= 0) blocks[at] = clean as (typeof blocks)[number]
+    else {
+      const anchor = blocks.findIndex((b) => b.id === after)
+      if (after !== undefined && anchor < 0)
+        throw new StoreError(
+          `after names ${String(after)}, which is not a block.`
+        )
+      blocks.splice(
+        anchor < 0 ? blocks.length : anchor + 1,
+        0,
+        clean as (typeof blocks)[number]
+      )
+    }
+  }
+  const gone = new Set(edit.remove ?? [])
+  if (gone.size) {
+    blocks = blocks.filter((b) => !gone.has(b.id))
+    edges = edges.filter(
+      (e) => !gone.has(e.from as string) && !gone.has(e.to as string)
+    )
+  }
+  for (const u of edit.unlink ?? [])
+    edges = edges.filter((e) => !(e.from === u.from && e.to === u.to))
+  edges.push(...(edit.link ?? []))
+  const out: Record<string, unknown> = { ...page, blocks, edges }
+  if (edit.title !== undefined) out.title = edit.title
+  if (edit.draft !== undefined) out.draft = edit.draft || undefined
+  if (!edges.length) delete out.edges
+  return out
 }

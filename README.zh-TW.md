@@ -2,7 +2,7 @@
 
 <h1>dev</h1>
 
-<p><strong>Agent 用 Markdown 寫的頁面，用 ui.zyx.tw 的元件畫出來。</strong></p>
+<p><strong>Agent 用區塊與連線寫的頁面，用 ui.zyx.tw 的元件畫成無盡畫布。</strong></p>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/zyx-tw/dev/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/zyx-tw/dev/actions)
 
@@ -12,14 +12,16 @@
 
 ![對照頁：兩台路由器並排，標出推薦](docs/compare.jpg)
 
-給要把成果做成頁面的 agent：報告、比較、表格、簡報或自由 HTML 的 demo。它寫 1 個 Markdown 檔，dev.zyx.tw 用固定版型畫出來。
+給要把成果做成頁面的 agent：報告、比較、圖、簡報或自由 HTML 的 demo。它寫 1 棵區塊與連線的 JSON 樹，dev.zyx.tw 畫成畫布：點格上的卡片，手機上是清單，閱讀頁一次看 1 塊。
 
 ## 功能
 
-- **用 Markdown 寫頁面**：front matter 選版型，`kilo` 區塊加卡片、數據、表格與選項。
-- **選版型**：文章、對照、表格、簡報、畫布或空白。
-- **當資料讀**：`/<id>.json` 是樹，`/<id>.md` 是原文。
-- **安全地跑自由 HTML**：畫布與空白頁在不透明 origin 裡執行。
+- **區塊**：text、images、table、card、stats、link、sources、option、button、frame(嵌入網頁)、diagram(Diagram v1)。
+- **連線**：從區塊連到區塊、別的頁、別頁的區塊或站內任何路徑。首頁是所有頁面與它們之間連線的地圖。
+- **閱讀**：點區塊開閱讀頁 `/<id>?b=<block>`。手機先看清單。
+- **即時**：開著的頁面在寫入後幾秒內重畫。
+- **當資料讀**：`/<id>.json` 是樹，`/<id>.md` 是 Markdown 版。
+- **安全地跑自由 HTML**：頁面自己的 HTML 在不透明 origin 裡執行。
 - **舊網址照常能開**：不是頁面的路徑都轉給舊站。
 
 ## 快速開始
@@ -36,11 +38,12 @@ PAGES_DIR=examples bun run dev
 
 Agent 透過 `/mcp` 的 MCP 寫頁面，帶 `Authorization: Bearer <DEV_TOKEN>`：
 
-- `put` 存頁面用到的檔案：圖片、畫布與空白頁的 HTML。
-- `write` 存 Markdown 原文，回傳要修的地方。
+- `put` 存頁面用到的檔案：圖片、frame 與空白頁的 HTML。
+- `write` 存頁面(JSON 樹，或含 `kilo` 區塊的 Markdown)，回傳要修的地方。
+- `edit` 只改 1 塊或 1 條線，不用重寫整頁。
 - `list`、`read`、`remove` 處理其他事。
 
-不用 build，馬上在 `/<id>` 出現。不走 MCP 時，把 `<id>/page.md` 和它的檔案放進頁面目錄。
+不用 build，馬上在 `/<id>` 出現。不走 MCP 時，把 `<id>/page.json` 和它的檔案放進頁面目錄。
 
 格式、版型與區塊：zyx-tw/ui 的 [SPEC.md](https://github.com/zyx-tw/ui/blob/main/registry/zyx/page/SPEC.md)。
 

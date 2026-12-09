@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { extname } from "node:path"
 
 import { SANDBOX } from "@/lib/frame"
+import { toMarkdown } from "@/lib/page/tree"
 import { readStored, storedFile } from "@/lib/pages"
 
 export const dynamic = "force-dynamic"
@@ -25,7 +27,7 @@ const TYPES: Record<string, string> = {
  * here as `page.json` (the tree) and `/<id>.md` as `page.md` (the source).
  */
 export async function GET(
-  _request: Request,
+  request: Request,
   { params }: { params: Promise<{ id: string; file: string }> }
 ) {
   const { id, file } = await params
@@ -33,11 +35,21 @@ export async function GET(
   if (file === "page.json" || file === "page.md") {
     const stored = await readStored(id)
     if (!stored) return notFound()
-    return file === "page.json"
-      ? Response.json(stored.page, { headers: cors })
-      : new Response(stored.source, {
-          headers: { ...cors, "content-type": "text/markdown; charset=utf-8" },
-        })
+    // Open pages ask every few seconds whether the page changed; the answer
+    // is a 304 until a write replaces the source.
+    const hash = createHash("sha256").update(stored.source).digest("base64url")
+    const etag = `"${stored.kind}-${hash.slice(0, 22)}"`
+    const headers = { ...cors, etag, "cache-control": "no-cache" }
+    if (request.headers.get("if-none-match") === etag)
+      return new Response(null, { status: 304, headers })
+    if (file === "page.json") return Response.json(stored.page, { headers })
+    // A page written as JSON reads as Markdown with kilo blocks.
+    return new Response(
+      stored.kind === "page.md" ? stored.source : toMarkdown(stored.page),
+      {
+        headers: { ...headers, "content-type": "text/markdown; charset=utf-8" },
+      }
+    )
   }
 
   const path = await storedFile(id, file)

@@ -1,0 +1,853 @@
+"use client"
+
+import * as React from "react"
+
+import {
+  place,
+  type CanvasPage,
+  type Placed,
+  type PlacedEdge,
+  type Target,
+} from "../lib/page-place"
+import { cn } from "../lib/utils"
+import { PageBlock, type Block, type Resolvers } from "./page-blocks"
+
+/**
+ * A page drawn as a canvas (Page format v1, SPEC.md "Canvas"): every block a
+ * card on a dot grid, edges as lines between them, pan and zoom. The same
+ * blocks are a list on a phone, and each opens as a reading page. The app
+ * owns the corners, the addresses and what a page card says.
+ */
+
+export type { CanvasPage }
+
+/** What the app knows about another page that an edge leads to. */
+export type PageInfo = { title: string } | null
+
+export type CanvasLinks = Resolvers & {
+  /** The address of a block's reading page. */
+  readHref: (block: string) => string
+  /** The address of an edge's target off this page. */
+  targetHref: (target: Target) => string
+  /** The title of another page, or null when there is none. */
+  pageInfo?: (page: string) => PageInfo
+  /** Follows a link inside the app; the default loads the address. */
+  navigate?: (href: string) => void
+}
+
+const COL_GAP = 128
+const ROW_GAP = 48
+const STUB_W = 240
+const PAD = 72
+/** The smallest zoom the first view may use: text still reads at it. */
+const LEGIBLE = 0.5
+/** Where the first view puts the top of the page, under the top corners. */
+const TOP = 64
+const MIN_ZOOM = 0.1
+const MAX_ZOOM = 2
+
+type Box = { x: number; y: number; w: number; h: number }
+type Stub = { key: string; target: Target; title: string; href: string }
+type View = { x: number; y: number; k: number }
+
+/** The canvas, or the list on a phone, with a switch the app puts in a corner. */
+export function PageCanvas({
+  page,
+  links,
+  mode,
+  storageKey,
+  className,
+}: {
+  page: CanvasPage
+  links: CanvasLinks
+  /** "canvas" or "list"; undefined follows the screen: a list below 640px. */
+  mode?: "canvas" | "list"
+  /** Where the view is kept, so back returns to the same place. */
+  storageKey?: string
+  className?: string
+}) {
+  const placed = React.useMemo(() => place(page), [page])
+  const stubs = React.useMemo(
+    () => stubsOf(placed.edges, links),
+    [placed, links]
+  )
+  const canvas = (
+    <Canvas
+      sortable={page.layout === "table"}
+      blocks={placed.blocks}
+      edges={placed.edges}
+      stubs={stubs}
+      links={links}
+      storageKey={storageKey}
+    />
+  )
+  const list = (
+    <BlockList
+      sortable={page.layout === "table"}
+      blocks={placed.blocks}
+      edges={placed.edges}
+      stubs={stubs}
+      links={links}
+    />
+  )
+  return (
+    <div data-slot="page-canvas" className={cn("contents", className)}>
+      {mode === "canvas" ? (
+        canvas
+      ) : mode === "list" ? (
+        list
+      ) : (
+        <>
+          <div className="max-sm:hidden">{canvas}</div>
+          <div className="sm:hidden">{list}</div>
+        </>
+      )}
+    </div>
+  )
+}
+
+function stubsOf(edges: PlacedEdge[], links: CanvasLinks): Stub[] {
+  const out = new Map<string, Stub>()
+  for (const e of edges) {
+    if (e.to.kind === "block" || out.has(e.raw)) continue
+    const info = e.to.kind === "page" ? links.pageInfo?.(e.to.page) : null
+    out.set(e.raw, {
+      key: e.raw,
+      target: e.to,
+      title: info?.title || (e.to.kind === "page" ? e.to.page : e.to.path),
+      href: links.targetHref(e.to),
+    })
+  }
+  return [...out.values()]
+}
+
+/** Lays the measured blocks out: columns left to right, centered on the tallest. */
+function arrange(
+  blocks: Placed[],
+  stubs: Stub[],
+  heights: Map<string, number>
+): Map<string, Box> {
+  const cols = new Map<number, { id: string; w: number }[]>()
+  for (const b of blocks)
+    cols.set(b.col, [...(cols.get(b.col) ?? []), { id: b.id, w: b.w }])
+  const last = cols.size ? Math.max(...cols.keys()) : -1
+  if (stubs.length)
+    cols.set(
+      last + 1,
+      stubs.map((s) => ({ id: `stub:${s.key}`, w: STUB_W }))
+    )
+  const order = [...cols.keys()].sort((a, b) => a - b)
+  const tall = (items: { id: string }[]) =>
+    items.reduce((sum, it) => sum + (heights.get(it.id) ?? 0), 0) +
+    ROW_GAP * Math.max(0, items.length - 1)
+  const tallest = Math.max(0, ...order.map((c) => tall(cols.get(c)!)))
+  const boxes = new Map<string, Box>()
+  let x = 0
+  for (const c of order) {
+    const items = cols.get(c)!
+    const width = Math.max(...items.map((it) => it.w))
+    let y = (tallest - tall(items)) / 2
+    for (const it of items) {
+      const h = heights.get(it.id) ?? 0
+      boxes.set(it.id, { x, y, w: it.w, h })
+      y += h + ROW_GAP
+    }
+    x += width + COL_GAP
+  }
+  return boxes
+}
+
+/** The line from a block's right side to the target's left side, bent once. */
+function route(a: Box, b: Box): { d: string; label: [number, number] } {
+  const y1 = a.y + Math.min(a.h / 2, 40)
+  const y2 = b.y + Math.min(b.h / 2, 40)
+  if (b.x > a.x + a.w) {
+    const x1 = a.x + a.w
+    const x2 = b.x
+    const mx = Math.round((x1 + x2) / 2)
+    return {
+      d: `M${x1} ${y1}H${mx}V${y2}H${x2 - 6}`,
+      label: [mx + 8, (y1 + y2) / 2],
+    }
+  }
+  // Back to a column on the left or the same column: around the right side.
+  const x = Math.max(a.x + a.w, b.x + b.w) + 32
+  return {
+    d: `M${a.x + a.w} ${y1}H${x}V${y2}H${b.x + b.w + 6}`,
+    label: [x + 8, (y1 + y2) / 2],
+  }
+}
+
+function Canvas({
+  sortable,
+  blocks,
+  edges,
+  stubs,
+  links,
+  storageKey,
+}: {
+  /** Table columns sort on a click (the table layout). */
+  sortable: boolean
+  blocks: Placed[]
+  edges: PlacedEdge[]
+  stubs: Stub[]
+  links: CanvasLinks
+  storageKey?: string
+}) {
+  const stage = React.useRef<HTMLDivElement>(null)
+  const world = React.useRef<HTMLDivElement>(null)
+  const nodes = React.useRef(new Map<string, HTMLElement>())
+  const [boxes, setBoxes] = React.useState<Map<string, Box> | null>(null)
+  const view = React.useRef<View>({ x: 0, y: 0, k: 1 })
+  const placedOnce = React.useRef(false)
+
+  const apply = React.useCallback(() => {
+    const w = world.current
+    if (!w) return
+    const { x, y, k } = view.current
+    w.style.transform = `translate(${x}px, ${y}px) scale(${k})`
+    stage.current?.style.setProperty("--grid", `${24 * k}px`)
+    stage.current?.style.setProperty("--grid-x", `${x}px`)
+    stage.current?.style.setProperty("--grid-y", `${y}px`)
+    if (storageKey)
+      try {
+        sessionStorage.setItem(storageKey, JSON.stringify(view.current))
+      } catch {}
+  }, [storageKey])
+
+  const bounds = React.useCallback(() => {
+    if (!boxes || boxes.size === 0) return { x: 0, y: 0, w: 1, h: 1 }
+    const all = [...boxes.values()]
+    const x0 = Math.min(...all.map((b) => b.x))
+    const y0 = Math.min(...all.map((b) => b.y))
+    const x1 = Math.max(...all.map((b) => b.x + b.w))
+    const y1 = Math.max(...all.map((b) => b.y + b.h))
+    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 }
+  }, [boxes])
+
+  const fit = React.useCallback(() => {
+    const s = stage.current
+    if (!s) return
+    const b = bounds()
+    const W = s.clientWidth
+    const H = s.clientHeight
+    const k = Math.min(1, (W - 2 * PAD) / b.w, (H - 2 * PAD) / b.h)
+    view.current = {
+      k: Math.max(MIN_ZOOM, k),
+      x: (W - b.w * k) / 2 - b.x * k,
+      y: (H - b.h * k) / 2 - b.y * k,
+    }
+    apply()
+  }, [apply, bounds])
+
+  // The first view of a wide screen: the whole page when it stays legible,
+  // else the page's full width from its top (a long column reads at 1:1).
+  const start = React.useCallback(() => {
+    const s = stage.current
+    if (!s) return
+    const b = bounds()
+    const W = s.clientWidth
+    const H = s.clientHeight
+    const whole = Math.min(1, (W - 2 * PAD) / b.w, (H - 2 * PAD) / b.h)
+    const across = Math.min(1, (W - 2 * PAD) / b.w)
+    if (whole >= LEGIBLE || across < LEGIBLE) return fit()
+    view.current = {
+      k: across,
+      x: (W - b.w * across) / 2 - b.x * across,
+      y: TOP - b.y * across,
+    }
+    apply()
+  }, [apply, bounds, fit])
+
+  const actual = React.useCallback(
+    (focus?: string) => {
+      const s = stage.current
+      if (!s) return
+      const box = boxes?.get(focus ?? blocks[0]?.id ?? "")
+      if (box) view.current = { k: 1, x: 24 - box.x, y: TOP - box.y }
+      else {
+        const { x, y, k } = view.current
+        const cx = s.clientWidth / 2
+        const cy = s.clientHeight / 2
+        view.current = { k: 1, x: cx - (cx - x) / k, y: cy - (cy - y) / k }
+      }
+      apply()
+    },
+    [apply, blocks, boxes]
+  )
+
+  const zoomAt = React.useCallback(
+    (factor: number, cx: number, cy: number) => {
+      const { x, y, k } = view.current
+      const nk = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, k * factor))
+      view.current = {
+        k: nk,
+        x: cx - ((cx - x) * nk) / k,
+        y: cy - ((cy - y) * nk) / k,
+      }
+      apply()
+    },
+    [apply]
+  )
+
+  // Measure every block, then lay out; again whenever one changes size.
+  React.useLayoutEffect(() => {
+    const measure = () => {
+      const heights = new Map<string, number>()
+      for (const [id, node] of nodes.current) heights.set(id, node.offsetHeight)
+      setBoxes((old) => {
+        const next = arrange(blocks, stubs, heights)
+        if (old && same(old, next)) return old
+        return next
+      })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    for (const node of nodes.current.values()) observer.observe(node)
+    return () => observer.disconnect()
+  }, [blocks, stubs])
+
+  // The first view: where back left it, else the whole page; a phone starts
+  // at 1:1 on the first block. Not while hidden: nothing is measured then.
+  React.useEffect(() => {
+    const s = stage.current
+    if (!boxes || placedOnce.current || !s || s.clientWidth === 0) return
+    placedOnce.current = true
+    let saved: View | null = null
+    if (storageKey)
+      try {
+        saved = JSON.parse(sessionStorage.getItem(storageKey) ?? "null")
+      } catch {}
+    if (saved && Number.isFinite(saved.k)) {
+      view.current = saved
+      apply()
+    } else if (s.clientWidth < 640) actual()
+    else start()
+  }, [boxes, storageKey, apply, start, actual])
+
+  // Wheel: two fingers pan, pinch (ctrlKey) or Cmd with the wheel zooms.
+  React.useEffect(() => {
+    const s = stage.current
+    if (!s) return
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const r = s.getBoundingClientRect()
+      if (e.ctrlKey || e.metaKey)
+        zoomAt(
+          Math.exp(-e.deltaY * 0.01),
+          e.clientX - r.left,
+          e.clientY - r.top
+        )
+      else {
+        view.current = {
+          ...view.current,
+          x: view.current.x - e.deltaX,
+          y: view.current.y - e.deltaY,
+        }
+        apply()
+      }
+    }
+    s.addEventListener("wheel", onWheel, { passive: false })
+    return () => s.removeEventListener("wheel", onWheel)
+  }, [apply, zoomAt])
+
+  // Keys: 0 fits, + and - zoom about the middle.
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest("input,textarea,[contenteditable]")
+      )
+        return
+      const s = stage.current
+      if (!s || s.offsetParent === null) return
+      const cx = s.clientWidth / 2
+      const cy = s.clientHeight / 2
+      if (e.key === "0") fit()
+      else if (e.key === "+" || e.key === "=") zoomAt(1.25, cx, cy)
+      else if (e.key === "-") zoomAt(0.8, cx, cy)
+    }
+    addEventListener("keydown", onKey)
+    return () => removeEventListener("keydown", onKey)
+  }, [fit, zoomAt])
+
+  // Drag to pan, two pointers to pinch, a tap opens a block, a double tap fits.
+  const pointers = React.useRef(new Map<number, { x: number; y: number }>())
+  const gesture = React.useRef<{
+    start: View
+    from: { x: number; y: number }
+    dist: number
+    moved: boolean
+  } | null>(null)
+  const lastTap = React.useRef(0)
+  // The card under the first finger: once the stage captures the pointer,
+  // the release no longer lands on the card.
+  const tapCard = React.useRef<string | null>(null)
+
+  const midpoint = () => {
+    const p = [...pointers.current.values()]
+    const r = stage.current!.getBoundingClientRect()
+    const x = p.reduce((s, q) => s + q.x, 0) / p.length - r.left
+    const y = p.reduce((s, q) => s + q.y, 0) / p.length - r.top
+    const [a, b] = p
+    const dist = a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0
+    return { x, y, dist }
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if ((e.target as HTMLElement).closest("a,button,[data-canvas-keep]")) return
+    // Only the main button pans and taps; a right click keeps its menu.
+    if (e.button !== 0) return
+    if (pointers.current.size === 0)
+      tapCard.current =
+        (e.target as HTMLElement).closest<HTMLElement>("[data-block]")?.dataset
+          .block ?? null
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    stage.current?.setPointerCapture(e.pointerId)
+    const m = midpoint()
+    gesture.current = {
+      start: { ...view.current },
+      from: { x: m.x, y: m.y },
+      dist: m.dist,
+      moved: gesture.current?.moved ?? false,
+    }
+    if (pointers.current.size === 1) gesture.current.moved = false
+  }
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId) || !gesture.current) return
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const g = gesture.current
+    const m = midpoint()
+    if (
+      Math.hypot(m.x - g.from.x, m.y - g.from.y) > 4 ||
+      pointers.current.size > 1
+    )
+      g.moved = true
+    if (!g.moved) return
+    stage.current?.setAttribute("data-dragging", "")
+    const k =
+      pointers.current.size > 1 && g.dist > 0
+        ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (g.start.k * m.dist) / g.dist))
+        : g.start.k
+    // Keep the point under the fingers where it was.
+    const wx = (g.from.x - g.start.x) / g.start.k
+    const wy = (g.from.y - g.start.y) / g.start.k
+    view.current = { k, x: m.x - wx * k, y: m.y - wy * k }
+    apply()
+  }
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return
+    pointers.current.delete(e.pointerId)
+    stage.current?.removeAttribute("data-dragging")
+    const g = gesture.current
+    if (pointers.current.size > 0) {
+      // One finger left after a pinch: keep panning from here.
+      const m = midpoint()
+      gesture.current = {
+        start: { ...view.current },
+        from: { x: m.x, y: m.y },
+        dist: 0,
+        moved: true,
+      }
+      return
+    }
+    gesture.current = null
+    if (!g || g.moved) return
+    const card = tapCard.current
+    tapCard.current = null
+    if (card) {
+      const href = links.readHref(card)
+      if (links.navigate) links.navigate(href)
+      else location.assign(href)
+      return
+    }
+    const now = Date.now()
+    if (now - lastTap.current < 300) fit()
+    lastTap.current = now
+  }
+
+  const box = (id: string) => boxes?.get(id)
+  const ready = boxes !== null
+
+  return (
+    <div
+      ref={stage}
+      data-slot="page-canvas-stage"
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={(e) => {
+        // A cancelled gesture is no tap.
+        tapCard.current = null
+        if (gesture.current) gesture.current.moved = true
+        onPointerUp(e)
+      }}
+      className="fixed inset-0 cursor-grab touch-none overflow-hidden select-none data-dragging:cursor-grabbing"
+      style={{
+        backgroundImage:
+          "radial-gradient(var(--border) 1.2px, transparent 1.2px)",
+        backgroundSize: "var(--grid, 24px) var(--grid, 24px)",
+        backgroundPosition: "var(--grid-x, 0) var(--grid-y, 0)",
+      }}
+    >
+      <div
+        ref={world}
+        className={cn(
+          "absolute top-0 left-0 origin-top-left transition-opacity duration-overlay",
+          ready ? "opacity-100" : "opacity-0"
+        )}
+      >
+        <svg
+          aria-hidden
+          className="pointer-events-none absolute top-0 left-0 overflow-visible"
+          width={1}
+          height={1}
+        >
+          <defs>
+            <marker
+              id="page-canvas-arrow"
+              viewBox="0 0 8 8"
+              refX="2"
+              refY="4"
+              markerWidth="8"
+              markerHeight="8"
+              orient="auto"
+            >
+              <path d="M0 0L8 4L0 8z" className="fill-foreground/40" />
+            </marker>
+          </defs>
+          {ready &&
+            edges.map((e, i) => {
+              const a = box(e.from)
+              const b = box(e.to.kind === "block" ? e.to.id : `stub:${e.raw}`)
+              if (!a || !b) return null
+              const r = route(a, b)
+              return (
+                <g key={i}>
+                  <path
+                    d={r.d}
+                    fill="none"
+                    strokeWidth={1.5}
+                    strokeLinejoin="round"
+                    markerEnd="url(#page-canvas-arrow)"
+                    strokeDasharray={
+                      e.dashed || e.to.kind !== "block" ? "4 4" : undefined
+                    }
+                    className="stroke-foreground/40"
+                  />
+                  {e.label && (
+                    <text
+                      x={r.label[0]}
+                      y={r.label[1] - 6}
+                      className="fill-muted-foreground stroke-background text-caption"
+                      strokeWidth={6}
+                      paintOrder="stroke"
+                    >
+                      {e.label}
+                    </text>
+                  )}
+                </g>
+              )
+            })}
+        </svg>
+        {blocks.map((b) => {
+          const at = box(b.id)
+          return (
+            <section
+              key={b.id}
+              ref={(node) => {
+                if (node) nodes.current.set(b.id, node)
+                else nodes.current.delete(b.id)
+              }}
+              data-block={b.id}
+              aria-label={b.title || b.block.type}
+              className="absolute flex cursor-pointer flex-col rounded-control border border-foreground/40 bg-background px-5 pt-6 pb-5 transition-colors duration-state hover:border-foreground"
+              style={{
+                width: b.w,
+                left: at?.x ?? 0,
+                top: at?.y ?? 0,
+                ...(b.h ? { height: b.h } : {}),
+              }}
+            >
+              {labelOf(b) && (
+                <h3 className="absolute -top-2.5 right-3.5 left-3.5 w-fit max-w-fit truncate bg-background px-1.5 text-caption font-medium text-muted-foreground uppercase">
+                  {labelOf(b)}
+                </h3>
+              )}
+              <div className={cn(b.h && "min-h-0 flex-1")}>
+                <PageBlock
+                  block={b.block as Block}
+                  resolve={links.resolve}
+                  resolveFrame={links.resolveFrame}
+                  resolveHref={links.resolveHref}
+                  sortable={sortable}
+                  live={false}
+                  fill={Boolean(b.h) || b.block.type === "frame"}
+                />
+              </div>
+            </section>
+          )
+        })}
+        {stubs.map((s) => {
+          const id = `stub:${s.key}`
+          const at = box(id)
+          return (
+            <a
+              key={id}
+              ref={(node) => {
+                if (node) nodes.current.set(id, node)
+                else nodes.current.delete(id)
+              }}
+              href={s.href}
+              className="absolute flex flex-col gap-1 rounded-control border border-dashed border-foreground/40 bg-background px-4 py-3 transition-colors duration-state hover:border-foreground"
+              style={{ width: STUB_W, left: at?.x ?? 0, top: at?.y ?? 0 }}
+            >
+              <span className="truncate font-medium">{s.title}</span>
+              <span className="truncate text-caption text-muted-foreground">
+                {s.key}
+              </span>
+            </a>
+          )
+        })}
+      </div>
+      <div
+        data-canvas-keep
+        className="fixed right-(--gutter) bottom-(--gutter) z-10 flex gap-4 bg-background/85 uppercase"
+      >
+        <button
+          type="button"
+          className="cursor-pointer hover:underline"
+          onClick={fit}
+        >
+          Fit
+        </button>
+        <button
+          type="button"
+          className="cursor-pointer hover:underline"
+          onClick={() => actual()}
+        >
+          1:1
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** Whether a block wears its title as a label: a card carries its own. */
+function labelOf(b: Placed): string {
+  return b.block.type === "card" ? "" : b.title
+}
+
+function same(a: Map<string, Box>, b: Map<string, Box>) {
+  if (a.size !== b.size) return false
+  for (const [id, box] of a) {
+    const o = b.get(id)
+    if (!o || o.x !== box.x || o.y !== box.y || o.w !== box.w || o.h !== box.h)
+      return false
+  }
+  return true
+}
+
+/** The lines that leave and reach a block, as links: the list form of the canvas. */
+function useLines(
+  edges: PlacedEdge[],
+  blocks: Placed[],
+  stubs: Stub[],
+  links: CanvasLinks
+) {
+  return React.useCallback(
+    (id: string) => {
+      const name = (to: Target, raw: string) =>
+        to.kind === "block"
+          ? {
+              title: blocks.find((b) => b.id === to.id)?.title || to.id,
+              href: links.readHref(to.id),
+            }
+          : {
+              title: stubs.find((s) => s.key === raw)?.title ?? raw,
+              href: links.targetHref(to),
+            }
+      const out = edges
+        .filter((e) => e.from === id)
+        .map((e) => ({
+          ...name(e.to, e.raw),
+          label: e.label,
+          dir: "out" as const,
+        }))
+      const into = edges
+        .filter((e) => e.to.kind === "block" && e.to.id === id)
+        .map((e) => ({
+          title: blocks.find((b) => b.id === e.from)?.title || e.from,
+          href: links.readHref(e.from),
+          label: e.label,
+          dir: "in" as const,
+        }))
+      return { out, into }
+    },
+    [edges, blocks, stubs, links]
+  )
+}
+
+function Line({
+  line,
+}: {
+  line: { title: string; href: string; label?: string; dir: "in" | "out" }
+}) {
+  return (
+    <a
+      href={line.href}
+      className="inline-flex max-w-full items-center gap-1 truncate rounded-full bg-muted px-2.5 text-caption transition-colors duration-state hover:bg-muted/60"
+    >
+      <span aria-hidden className="text-muted-foreground">
+        {line.dir === "out" ? "→" : "←"}
+      </span>
+      {line.label && (
+        <span className="text-muted-foreground">{line.label}</span>
+      )}
+      <span className="truncate">{line.title}</span>
+    </a>
+  )
+}
+
+/** Every block in list order, its title above it and its lines under it. */
+function BlockList({
+  sortable,
+  blocks,
+  edges,
+  stubs,
+  links,
+}: {
+  sortable: boolean
+  blocks: Placed[]
+  edges: PlacedEdge[]
+  stubs: Stub[]
+  links: CanvasLinks
+}) {
+  const lines = useLines(edges, blocks, stubs, links)
+  return (
+    <div data-slot="page-list" className="flex flex-col gap-14">
+      {blocks.map((b) => {
+        const { out } = lines(b.id)
+        return (
+          <section key={b.id} id={b.id} className="flex flex-col gap-3">
+            {labelOf(b) && (
+              <h2 className="font-medium">
+                <a href={links.readHref(b.id)} className="hover:underline">
+                  {labelOf(b)}
+                </a>
+              </h2>
+            )}
+            {b.block.type === "card" && !b.block.href ? (
+              // A card names itself, so the card is the way to its page.
+              <a href={links.readHref(b.id)} className="block">
+                <PageBlock
+                  block={b.block as Block}
+                  resolve={links.resolve}
+                  live={false}
+                />
+              </a>
+            ) : (
+              <PageBlock
+                block={b.block as Block}
+                resolve={links.resolve}
+                resolveFrame={links.resolveFrame}
+                resolveHref={links.resolveHref}
+                sortable={sortable}
+                live={false}
+              />
+            )}
+            {out.length > 0 && (
+              <div className="flex flex-wrap gap-2">
+                {out.map((l, i) => (
+                  <Line key={i} line={l} />
+                ))}
+              </div>
+            )}
+          </section>
+        )
+      })}
+    </div>
+  )
+}
+
+/**
+ * One block as a reading page: its title, the block live (a frame runs, a
+ * diagram is drawn large), then where its lines go and where they come from.
+ */
+export function BlockReader({
+  page,
+  block,
+  links,
+}: {
+  page: CanvasPage
+  block: string
+  links: CanvasLinks
+}) {
+  const placed = React.useMemo(() => place(page), [page])
+  const stubs = React.useMemo(
+    () => stubsOf(placed.edges, links),
+    [placed, links]
+  )
+  const lines = useLines(placed.edges, placed.blocks, stubs, links)
+  const b = placed.blocks.find((p) => p.id === block)
+  if (!b) return null
+  const { out, into } = lines(b.id)
+  const index = placed.blocks.indexOf(b)
+  const prev = placed.blocks[index - 1]
+  const next = placed.blocks[index + 1]
+  const wide = ["frame", "diagram", "table", "images"].includes(b.block.type)
+  return (
+    <article data-slot="page-reader" className="flex flex-col gap-10">
+      <div className={cn(wide && "max-sm:-mx-(--gutter)")}>
+        <div
+          style={
+            b.block.type === "frame" || b.block.type === "diagram"
+              ? { height: "70svh" }
+              : undefined
+          }
+        >
+          <PageBlock
+            block={b.block as Block}
+            resolve={links.resolve}
+            resolveFrame={links.resolveFrame}
+            resolveHref={links.resolveHref}
+            sortable={page.layout === "table"}
+            live
+            fill={b.block.type === "frame" || b.block.type === "diagram"}
+          />
+        </div>
+      </div>
+      {(out.length > 0 || into.length > 0) && (
+        <div className="flex flex-col gap-2">
+          {[...out, ...into].map((l, i) => (
+            <div key={i}>
+              <Line line={l} />
+            </div>
+          ))}
+        </div>
+      )}
+      {(prev || next) && (
+        <nav className="flex justify-between gap-4 border-t border-border pt-5 uppercase">
+          {prev ? (
+            <a
+              href={links.readHref(prev.id)}
+              className="truncate hover:underline"
+            >
+              ← {prev.title || prev.id}
+            </a>
+          ) : (
+            <span />
+          )}
+          {next && (
+            <a
+              href={links.readHref(next.id)}
+              className="truncate text-right hover:underline"
+            >
+              {next.title || next.id} →
+            </a>
+          )}
+        </nav>
+      )}
+    </article>
+  )
+}

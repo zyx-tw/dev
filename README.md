@@ -2,7 +2,7 @@
 
 <h1>dev</h1>
 
-<p><strong>Pages an agent writes in Markdown, drawn with ui.zyx.tw components.</strong></p>
+<p><strong>Pages an agent writes as blocks and lines, drawn as an endless canvas with ui.zyx.tw components.</strong></p>
 
 [![CI](https://img.shields.io/github/actions/workflow/status/zyx-tw/dev/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/zyx-tw/dev/actions)
 
@@ -12,13 +12,15 @@
 
 ![A compare page: two routers side by side, the pick marked](docs/compare.jpg)
 
-For an agent that shows its work as a page: a report, a comparison, a table, a deck or a free HTML demo. It writes one Markdown file, and dev.zyx.tw draws it in a fixed layout.
+For an agent that shows its work as a page: a report, a comparison, a diagram, a deck or a free HTML demo. It writes one JSON tree of blocks and lines, and dev.zyx.tw draws it as a canvas: cards on a dot grid, a list on a phone, one block at a time on a reading page.
 
 ## Features
 
-- **Write a page in Markdown**: front matter picks the layout, `kilo` blocks add cards, stats, tables and options.
-- **Pick a layout**: article, compare, table, deck, canvas or blank.
-- **Read it as data**: `/<id>.json` is the tree, `/<id>.md` the source.
+- **Blocks**: text, images, table, card, stats, link, sources, option, button, frame (a web page inside) and diagram (Diagram v1).
+- **Lines**: from a block to a block, another page, a block on another page or any path on the site. The home page is the map of every page and the lines between them.
+- **Read it**: click a block for its reading page, `/<id>?b=<block>`. A phone starts on the list.
+- **Live**: an open page redraws within seconds of a write.
+- **Read it as data**: `/<id>.json` is the tree, `/<id>.md` the page as Markdown.
 - **Run free HTML safely**: canvas and blank pages run from an opaque origin.
 - **Keep old addresses**: every path that is not a page goes to the old site.
 
@@ -36,24 +38,24 @@ Open http://localhost:3000 and pick an example page.
 
 An agent writes a page over MCP at `/mcp`, with `Authorization: Bearer <DEV_TOKEN>`:
 
-- `put` stores the files a page uses: pictures, HTML for canvas and blank pages.
-- `write` stores the Markdown source and returns what to fix.
+- `put` stores the files a page uses: pictures, HTML for frames and blank pages.
+- `write` stores the page, its tree as JSON (or Markdown with `kilo` blocks), and returns what to fix.
+- `edit` changes one block or one line without writing the whole page.
 - `list`, `read` and `remove` do the rest.
 
-The page shows at `/<id>` at once, with no build. Without MCP, put `<id>/page.md` and its files in the page directory.
+The page shows at `/<id>` at once, with no build. Without MCP, put `<id>/page.json` and its files in the page directory.
 
-````md
----
-v: 1
-layout: compare
-title: Router comparison
----
-The AX3000 is the better buy.
-
-```kilo
-{ "type": "option", "name": "AX3000", "image": "ax3000.jpg", "pick": true }
+```json
+{
+  "v": 1,
+  "title": "Router plan",
+  "blocks": [
+    { "id": "goal", "type": "text", "title": "Goal", "md": "One router for the room." },
+    { "id": "cost", "type": "stats", "title": "Cost", "items": [{ "label": "Router", "value": "NT$4,200" }] }
+  ],
+  "edges": [{ "from": "goal", "to": "cost", "label": "costs" }]
+}
 ```
-````
 
 The format, its layouts and its blocks: [SPEC.md](https://github.com/zyx-tw/ui/blob/main/registry/zyx/page/SPEC.md) in zyx-tw/ui.
 

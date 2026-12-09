@@ -1,4 +1,6 @@
-import type { Block, Parsed } from "@/lib/page/parse"
+import type { Block } from "@/lib/page/parse"
+import type { Tree } from "@/lib/page/tree"
+import { place } from "@/lib/page-place"
 
 const TYPES = [
   "text",
@@ -9,7 +11,13 @@ const TYPES = [
   "link",
   "sources",
   "option",
+  "button",
+  "frame",
+  "diagram",
 ]
+const PAGE_HTML = /^[a-z0-9-]+\.html$/
+/** An https URL, or a path on this site ("/\\host" is another site). */
+const SAFE_TARGET = /^(https:\/\/[^\s\\]+|\/(?![/\\])[^\s\\]*)$/
 const PICTURE = /^[a-z0-9-]+\.(png|jpg|jpeg|webp|gif|svg)$/
 
 /**
@@ -17,11 +25,13 @@ const PICTURE = /^[a-z0-9-]+\.(png|jpg|jpeg|webp|gif|svg)$/
  * parser reports. The page is stored either way; these say how it will draw.
  */
 export function problems(
-  source: string,
-  parsed: Parsed,
+  /** The Markdown source, when the page is written in Markdown. */
+  markdown: string | null,
+  parsed: { page: Tree; errors: string[] },
   files: string[]
 ): string[] {
   const { page, errors } = parsed
+  const source = markdown ?? ""
   const out = [...errors]
   const has = new Set(files)
 
@@ -33,6 +43,7 @@ export function problems(
     // The parser turns a kilo block it cannot read into a json code block.
     // One the writer typed as Markdown is in the source as it is.
     if (
+      markdown !== null &&
       block.type === "text" &&
       typeof block.md === "string" &&
       block.md.startsWith("```json\n") &&
@@ -54,7 +65,16 @@ export function problems(
       else if (!has.has(src))
         out.push(`${at}: picture ${src} is not stored with the page: put it.`)
     }
+    if (
+      block.type === "frame" &&
+      typeof block.src === "string" &&
+      PAGE_HTML.test(block.src) &&
+      !has.has(block.src)
+    )
+      out.push(`${at}: frame ${block.src} is not stored with the page: put it.`)
   })
+
+  out.push(...place(page).problems)
 
   const options = page.blocks.filter((b) => b.type === "option").length
   if (page.layout === "compare" && (options < 2 || options > 7))
@@ -86,6 +106,10 @@ const NEEDS: Record<string, string> = {
   link: "url must be an https URL.",
   sources: "items must be objects, each with a string label.",
   option: "name must be a string.",
+  button: "label must be a string and href an https URL or a /path.",
+  frame:
+    "src must be a file stored with the page (name.html), a /path or an https URL.",
+  diagram: "spec must be a Diagram v1 spec object.",
 }
 
 const isString = (value: unknown) => typeof value === "string"
@@ -130,6 +154,24 @@ function complete(block: Block): boolean {
       return objects(block.items, (item) => isString(item.label))
     case "option":
       return isString(block.name)
+    case "button":
+      return (
+        isString(block.label) &&
+        isString(block.href) &&
+        SAFE_TARGET.test(block.href as string)
+      )
+    case "frame":
+      return (
+        isString(block.src) &&
+        (PAGE_HTML.test(block.src as string) ||
+          SAFE_TARGET.test(block.src as string))
+      )
+    case "diagram":
+      return (
+        isObject(block.spec) &&
+        block.spec.v === 1 &&
+        Array.isArray(block.spec.nodes)
+      )
   }
   return true
 }
