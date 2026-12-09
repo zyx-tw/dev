@@ -48,11 +48,7 @@ export default async function Page({ params }: Props) {
     )
 
   return (
-    <TaskShell
-      title={title}
-      trail={trail}
-      wide={page.layout !== "article"}
-    >
+    <TaskShell title={title} trail={trail} wide={page.layout !== "article"}>
       {page.layout === "deck" && (
         <iframe
           src={`https://slide.zyx.tw/${page.deck}`}
