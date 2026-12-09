@@ -37,13 +37,13 @@ export default async function Page({ params }: Props) {
   if (page.layout === "canvas")
     return (
       <>
-        <TopCorners trail={trail} />
         <iframe
           src={`/${id}/${page.src}`}
           title={title}
           sandbox={SANDBOX}
-          className="fixed inset-x-0 top-16 h-[calc(100dvh-4rem)] w-full border-0"
+          className="fixed inset-0 size-full border-0"
         />
+        <TopCorners trail={trail} />
       </>
     )
 
