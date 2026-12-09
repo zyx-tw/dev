@@ -16,6 +16,8 @@ const TYPES = [
   "diagram",
 ]
 const PAGE_HTML = /^[a-z0-9-]+\.html$/
+/** An https URL, or a path on this site ("/\\host" is another site). */
+const SAFE_TARGET = /^(https:\/\/[^\s\\]+|\/(?![/\\])[^\s\\]*)$/
 const PICTURE = /^[a-z0-9-]+\.(png|jpg|jpeg|webp|gif|svg)$/
 
 /**
@@ -156,13 +158,13 @@ function complete(block: Block): boolean {
       return (
         isString(block.label) &&
         isString(block.href) &&
-        /^(https:\/\/|\/(?!\/))/.test(block.href as string)
+        SAFE_TARGET.test(block.href as string)
       )
     case "frame":
       return (
         isString(block.src) &&
         (PAGE_HTML.test(block.src as string) ||
-          /^(https:\/\/|\/(?!\/))/.test(block.src as string))
+          SAFE_TARGET.test(block.src as string))
       )
     case "diagram":
       return (

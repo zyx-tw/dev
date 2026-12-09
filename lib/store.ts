@@ -72,11 +72,48 @@ export async function writeFiles(
   }
 }
 
+/** The tail of each page's queue of source writes. */
+const queues = new Map<string, Promise<unknown>>()
+
+/**
+ * Runs `work` once every earlier source write of page `id` has finished, so
+ * two writes never interleave (the service is one process).
+ */
+function queued<T>(id: string, work: () => Promise<T>): Promise<T> {
+  const run = (queues.get(id) ?? Promise.resolve()).catch(() => {}).then(work)
+  const tail = run.catch(() => {})
+  queues.set(id, tail)
+  void tail.then(() => {
+    if (queues.get(id) === tail) queues.delete(id)
+  })
+  return run
+}
+
 /**
  * Stores a page's source as `kind` and removes the other source file, so a
  * page is never both. The old one goes after the new one is in place.
  */
-export async function writeSource(id: string, kind: SourceName, body: Buffer) {
+export function writeSource(id: string, kind: SourceName, body: Buffer) {
+  return queued(id, () => replaceSource(id, kind, body))
+}
+
+/**
+ * Changes a page's source from what it is now: `change` reads the page and
+ * returns the new source, inside the same turn of the queue, so no other
+ * write lands between the read and the write.
+ */
+export function updateSource<T>(
+  id: string,
+  change: () => Promise<{ kind: SourceName; body: Buffer; result: T }>
+): Promise<T> {
+  return queued(id, async () => {
+    const { kind, body, result } = await change()
+    await replaceSource(id, kind, body)
+    return result
+  })
+}
+
+async function replaceSource(id: string, kind: SourceName, body: Buffer) {
   await writeFiles(id, [{ name: kind, body }])
   const dir = await ownDir(id, false)
   if (!dir) return

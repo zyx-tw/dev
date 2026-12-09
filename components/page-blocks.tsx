@@ -276,7 +276,7 @@ function drawable(block: Block): boolean {
       return (
         isString(block.label) &&
         isString(block.href) &&
-        /^(https:\/\/|\/)/.test(block.href as string)
+        /^(https:\/\/[^\s\\]+|\/(?![/\\])[^\s\\]*)$/.test(block.href as string)
       )
     case "frame":
       return isString(block.src)
@@ -299,9 +299,10 @@ function list(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) throw new Error("not a list")
   return value
 }
+/** An https URL a browser can open; anything else is no link. */
 function https(value: unknown) {
   const url = opt(value)
-  return url?.startsWith("https://") ? url : undefined
+  return url?.startsWith("https://") && URL.canParse(url) ? url : undefined
 }
 
 function Markdown({ md }: { md: string }) {
@@ -613,7 +614,7 @@ function Stats({ items }: { items: Record<string, unknown>[] }) {
 function LinkPreview({ block }: { block: Block }) {
   const url = https(block.url)
   if (!url) throw new Error("not an https link")
-  const site = opt(block.site) ?? new URL(url).hostname
+  const site = opt(block.site) ?? hostOf(url)
   return (
     <a
       data-slot="page-link"

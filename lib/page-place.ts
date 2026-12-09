@@ -93,7 +93,8 @@ export function blockTitle(block: Block): string {
 /** Reads an edge's `to`. Null when it names nothing a renderer can draw. */
 export function target(to: string): Target | null {
   if (BLOCK_ID.test(to)) return { kind: "block", id: to }
-  if (!to.startsWith("/") || to.startsWith("//") || /\s/.test(to)) return null
+  // A browser reads "\\" as "/", so "/\\host" would be "//host": another site.
+  if (!/^\/(?![/\\])[^\s\\]*$/.test(to) || /%5c/i.test(to)) return null
   const page = /^\/([a-z0-9-]{1,64})(?:#([a-z0-9-]{1,64}))?$/.exec(to)
   if (page?.[1]) return { kind: "page", page: page[1], block: page[2] }
   return to.includes("#") ? null : { kind: "path", path: to }

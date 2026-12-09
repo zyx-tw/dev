@@ -13,7 +13,7 @@ import { SANDBOX } from "@/lib/frame"
 import { column, enterRow, page as pageSpace } from "@/lib/layout"
 import { pagePictures } from "@/lib/names"
 import { asCanvas, type Tree } from "@/lib/page/tree"
-import { blockId, blockTitle } from "@/lib/page-place"
+import { place } from "@/lib/page-place"
 import { cn } from "@/lib/utils"
 
 /** A file stored with a page that a frame may show. */
@@ -76,12 +76,17 @@ export function PageScreen({
   const title = page.title || id
   const trail: Crumb[] = [{ label: "Dev", href: "/" }]
 
-  if (block) {
-    const index = page.blocks.findIndex((b, i) => blockId(b, i) === block)
-    const found = page.blocks[index]
-    const name = found ? blockTitle(found) || block : block
-    const wide =
-      found && ["frame", "diagram", "table", "images"].includes(found.type)
+  // A block that is not on the page (removed, or a mistyped link) shows the
+  // page itself.
+  // Ids as the canvas gives them, so a repeated id reads the same block.
+  const found = block
+    ? place(page).blocks.find((b) => b.id === block)
+    : undefined
+  if (block && found) {
+    const name = found.title || block
+    const wide = ["frame", "diagram", "table", "images"].includes(
+      found.block.type
+    )
     return (
       <>
         <TopCorners
@@ -105,11 +110,7 @@ export function PageScreen({
             {name}
           </h1>
           <div className={cn("mt-20", enterRow(2))}>
-            {found ? (
-              <BlockReader page={page} block={block} links={links} />
-            ) : (
-              <p className="text-muted-foreground">Nothing here</p>
-            )}
+            <BlockReader page={page} block={block} links={links} />
           </div>
         </main>
       </>
@@ -218,9 +219,8 @@ function sitePath(target: string): string | null {
   const path = target.startsWith("https://dev.zyx.tw/")
     ? target.slice("https://dev.zyx.tw".length)
     : target
-  return path.startsWith("/") && !path.startsWith("//") && !/\s/.test(path)
-    ? path
-    : null
+  // A browser reads "\\" as "/", so "/\\host" would be "//host": another site.
+  return /^\/(?![/\\])[^\s\\]*$/.test(path) && !/%5c/i.test(path) ? path : null
 }
 
 /** Whether the screen is 640px or wider; null until the client knows. */

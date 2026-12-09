@@ -1,4 +1,5 @@
 import { LAYOUTS, type Block, type Layout, type Page } from "@/lib/page/parse"
+import { blockId } from "@/lib/page-place"
 
 /**
  * A page written as its tree (SPEC.md, "Source"): JSON with v, title, blocks
@@ -94,18 +95,22 @@ export function toMarkdown(page: Tree): string {
 /** A deck page is its deck as the first block, then its text. */
 export function asCanvas(page: Tree): Tree {
   if (page.layout !== "deck" || !page.deck) return page
+  // Name the blocks before the deck goes first, so b1 stays b1.
+  const blocks = page.blocks.map((b, i) => ({ ...b, id: blockId(b, i) }))
+  let id = "deck"
+  for (let n = 2; blocks.some((b) => b.id === id); n++) id = `deck-${n}`
   return {
     ...page,
     blocks: [
       {
         type: "frame",
-        id: "deck",
+        id,
         title: page.title,
         src: `https://slide.zyx.tw/${page.deck}`,
         w: 960,
         h: 540,
       },
-      ...page.blocks,
+      ...blocks,
     ],
   }
 }
@@ -118,7 +123,7 @@ export function asCanvas(page: Tree): Tree {
 export function liftHeadings(page: Tree): Tree {
   const blocks: Tree["blocks"] = []
   let carry: string | null = null
-  for (const block of page.blocks) {
+  for (const [i, block] of page.blocks.entries()) {
     let b = block
     if (carry && !(typeof b.title === "string" && b.title.trim()))
       b = { ...b, title: carry }
@@ -126,7 +131,8 @@ export function liftHeadings(page: Tree): Tree {
     if (b.type === "text" && typeof b.md === "string") {
       const lines = b.md.trimEnd().split("\n")
       const last = /^#{1,6}\s+(.+)$/.exec(lines.at(-1) ?? "")
-      if (last?.[1]) {
+      // The last block keeps its closing heading: nothing follows to take it.
+      if (last?.[1] && i < page.blocks.length - 1) {
         carry = last[1].trim()
         const rest = lines.slice(0, -1).join("\n").trimEnd()
         if (!rest) continue

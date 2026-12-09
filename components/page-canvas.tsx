@@ -73,6 +73,7 @@ export function PageCanvas({
   )
   const canvas = (
     <Canvas
+      sortable={page.layout === "table"}
       blocks={placed.blocks}
       edges={placed.edges}
       stubs={stubs}
@@ -82,6 +83,7 @@ export function PageCanvas({
   )
   const list = (
     <BlockList
+      sortable={page.layout === "table"}
       blocks={placed.blocks}
       edges={placed.edges}
       stubs={stubs}
@@ -177,12 +179,15 @@ function route(a: Box, b: Box): { d: string; label: [number, number] } {
 }
 
 function Canvas({
+  sortable,
   blocks,
   edges,
   stubs,
   links,
   storageKey,
 }: {
+  /** Table columns sort on a click (the table layout). */
+  sortable: boolean
   blocks: Placed[]
   edges: PlacedEdge[]
   stubs: Stub[]
@@ -375,6 +380,9 @@ function Canvas({
     moved: boolean
   } | null>(null)
   const lastTap = React.useRef(0)
+  // The card under the first finger: once the stage captures the pointer,
+  // the release no longer lands on the card.
+  const tapCard = React.useRef<string | null>(null)
 
   const midpoint = () => {
     const p = [...pointers.current.values()]
@@ -388,6 +396,10 @@ function Canvas({
 
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest("a,button,[data-canvas-keep]")) return
+    if (pointers.current.size === 0)
+      tapCard.current =
+        (e.target as HTMLElement).closest<HTMLElement>("[data-block]")?.dataset
+          .block ?? null
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     stage.current?.setPointerCapture(e.pointerId)
     const m = midpoint()
@@ -439,9 +451,10 @@ function Canvas({
     }
     gesture.current = null
     if (!g || g.moved) return
-    const card = (e.target as HTMLElement).closest<HTMLElement>("[data-block]")
+    const card = tapCard.current
+    tapCard.current = null
     if (card) {
-      const href = links.readHref(card.dataset.block!)
+      const href = links.readHref(card)
       if (links.navigate) links.navigate(href)
       else location.assign(href)
       return
@@ -560,6 +573,7 @@ function Canvas({
                   resolve={links.resolve}
                   resolveFrame={links.resolveFrame}
                   resolveHref={links.resolveHref}
+                  sortable={sortable}
                   live={false}
                   fill={Boolean(b.h) || b.block.type === "frame"}
                 />
@@ -690,11 +704,13 @@ function Line({
 
 /** Every block in list order, its title above it and its lines under it. */
 function BlockList({
+  sortable,
   blocks,
   edges,
   stubs,
   links,
 }: {
+  sortable: boolean
   blocks: Placed[]
   edges: PlacedEdge[]
   stubs: Stub[]
@@ -714,13 +730,25 @@ function BlockList({
                 </a>
               </h2>
             )}
-            <PageBlock
-              block={b.block as Block}
-              resolve={links.resolve}
-              resolveFrame={links.resolveFrame}
-              resolveHref={links.resolveHref}
-              live={false}
-            />
+            {b.block.type === "card" && !b.block.href ? (
+              // A card names itself, so the card is the way to its page.
+              <a href={links.readHref(b.id)} className="block">
+                <PageBlock
+                  block={b.block as Block}
+                  resolve={links.resolve}
+                  live={false}
+                />
+              </a>
+            ) : (
+              <PageBlock
+                block={b.block as Block}
+                resolve={links.resolve}
+                resolveFrame={links.resolveFrame}
+                resolveHref={links.resolveHref}
+                sortable={sortable}
+                live={false}
+              />
+            )}
             {out.length > 0 && (
               <div className="flex flex-wrap gap-2">
                 {out.map((l, i) => (
@@ -776,6 +804,7 @@ export function BlockReader({
             resolve={links.resolve}
             resolveFrame={links.resolveFrame}
             resolveHref={links.resolveHref}
+            sortable={page.layout === "table"}
             live
             fill={b.block.type === "frame" || b.block.type === "diagram"}
           />

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
 import { extname } from "node:path"
 
@@ -36,7 +37,8 @@ export async function GET(
     if (!stored) return notFound()
     // Open pages ask every few seconds whether the page changed; the answer
     // is a 304 until a write replaces the source.
-    const etag = `W/"${stored.kind}-${stored.updated.getTime()}-${stored.source.length}"`
+    const hash = createHash("sha256").update(stored.source).digest("base64url")
+    const etag = `"${stored.kind}-${hash.slice(0, 22)}"`
     const headers = { ...cors, etag, "cache-control": "no-cache" }
     if (request.headers.get("if-none-match") === etag)
       return new Response(null, { status: 304, headers })

@@ -79,7 +79,8 @@ async function linkedTitles(page: Tree): Promise<Record<string, string>> {
   await Promise.all(
     [...ids].slice(0, 50).map(async (other) => {
       const stored = await readStored(other)
-      if (stored) out[other] = stored.page.title || other
+      // A draft is not public yet: its card shows the bare path.
+      if (stored && !stored.page.draft) out[other] = stored.page.title || other
     })
   )
   return out

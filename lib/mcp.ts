@@ -15,6 +15,7 @@ import {
   removePage,
   StoreError,
   writeFiles,
+  updateSource,
   writeSource,
 } from "@/lib/store"
 
@@ -211,10 +212,19 @@ export function makeServer() {
         title?: string
         draft?: boolean
       }) => {
-        const stored = await readStored(args.id)
-        if (!stored)
-          throw new StoreError(`There is no page ${args.id}. Write it first.`)
-        return writeTree(args.id, edited(stored.page, args))
+        const parsed = await updateSource(args.id, async () => {
+          const stored = await readStored(args.id)
+          if (!stored)
+            throw new StoreError(`There is no page ${args.id}. Write it first.`)
+          const value = edited(stored.page, args)
+          return {
+            kind: "page.json",
+            body: treeBody(value),
+            result: readTree(value),
+          }
+        })
+        const files = await filesOf(args.id)
+        return written(args.id, problems(null, parsed, files))
       }
     )
   )
@@ -299,12 +309,18 @@ function storedProblems(stored: Stored, files: string[]) {
     : problems(null, { page: stored.page, errors: stored.errors }, files)
 }
 
-async function writeTree(id: string, value: unknown) {
-  const body = JSON.stringify(value, null, 2) + "\n"
+/** A tree as it is stored, at most 1 MB. */
+function treeBody(value: unknown): Buffer {
+  const body = Buffer.from(JSON.stringify(value, null, 2) + "\n")
   if (body.length > 1_000_000)
     throw new StoreError("The page is over 1 MB; put large data in files.")
+  return body
+}
+
+async function writeTree(id: string, value: unknown) {
+  const body = treeBody(value)
   const parsed = readTree(value)
-  await writeSource(id, "page.json", Buffer.from(body))
+  await writeSource(id, "page.json", body)
   const files = await filesOf(id)
   return written(id, problems(null, parsed, files))
 }
