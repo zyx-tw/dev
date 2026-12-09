@@ -62,7 +62,7 @@ The format, its layouts and its blocks: [SPEC.md](https://github.com/zyx-tw/ui/b
 | Key | Sets | Default |
 |-----|------|---------|
 | `PAGES_DIR` | The page directory | `/data/pages` |
-| `LEGACY_ORIGIN` | Where paths that are not pages go | none: they get 404 |
+| `LEGACY_ORIGIN` | Where paths that are not pages go (the `legacy` service in production) | none: they get 404 |
 | `DEV_TOKEN` | The bearer token for `/mcp` | none: MCP is off |
 | `PUBLIC_URL` | The site URL in MCP results | `https://dev.zyx.tw` |
 
@@ -103,7 +103,7 @@ docker build -t ghcr.io/zyx-tw/dev:ci . && bash deploy/smoke.sh
 
 ## Deploy
 
-A push to `main` ships the image ci passed to VM 117 through land (`.github/workflows/release.yml`); `deploy/carrel-start.sh` points the stack in `/opt/dev` at it. `compose.yaml` says how to set up `/opt/dev` once. In production `LEGACY_ORIGIN` is unset: the gateway sends a 404 from this app on to the old site instead (`deploy/gateway.caddy`).
+A push to `main` ships the image ci passed to VM 117 through land (`.github/workflows/release.yml`); `deploy/carrel-start.sh` points the stack in `/opt/dev` at it. `compose.yaml` says how to set up `/opt/dev` once. `LEGACY_ORIGIN` points web at the `legacy` service, a read-only Caddy over `./data/legacy`: the files of the old site (VM 118, retired 2026-12-09), at the addresses it served. The gateway sends every request to this app (`deploy/gateway.caddy`).
 
 ## License
 

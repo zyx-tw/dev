@@ -49,7 +49,7 @@ Agent 通过 `/mcp` 的 MCP 写页面，带 `Authorization: Bearer <DEV_TOKEN>`�
 | 键 | 设置 | 默认 |
 |-----|------|---------|
 | `PAGES_DIR` | 页面目录 | `/data/pages` |
-| `LEGACY_ORIGIN` | 不是页面的路径转去哪 | 无：返回 404 |
+| `LEGACY_ORIGIN` | 不是页面的路径转去哪(正式环境是 `legacy` 服务) | 无：返回 404 |
 | `DEV_TOKEN` | `/mcp` 的 bearer token | 无：MCP 关闭 |
 | `PUBLIC_URL` | MCP 结果里的网站网址 | `https://dev.zyx.tw` |
 
@@ -59,7 +59,7 @@ Agent 通过 `/mcp` 的 MCP 写页面，带 `Authorization: Bearer <DEV_TOKEN>`�
 
 ## 部署
 
-推上 `main` 后，land 把 ci 通过的 image 部署到 VM 117(`.github/workflows/release.yml`)。`/opt/dev` 的设置方式写在 `compose.yaml`。正式环境不设 `LEGACY_ORIGIN`：这个 app 回 404 时，gateway 改送旧站(`deploy/gateway.caddy`)。
+推上 `main` 后，land 把 ci 通过的 image 部署到 VM 117(`.github/workflows/release.yml`)。`/opt/dev` 的设置方式写在 `compose.yaml`。`LEGACY_ORIGIN` 指向 `legacy` 服务：只读的 Caddy，提供 `./data/legacy` 里旧站(VM 118，2026-12-09 退役)的文件，网址照旧。gateway 把所有请求都送到这个 app(`deploy/gateway.caddy`)。
 
 ## 许可证
 

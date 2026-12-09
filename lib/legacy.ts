@@ -1,7 +1,8 @@
 /**
- * The first path segments the old site served on 2026-12-07 (kit/legacy-urls.txt
- * in the sandbox kit). The gateway asks this app first, so a page with one of
- * these ids would hide an old address: no page can take them.
+ * The first path segments the old site served: its routes on 2026-12-07, and
+ * the files it held when it was retired on 2026-12-09 (now ./data/legacy). This
+ * app answers before the old files, so a page with one of these ids would hide
+ * an old address: no page can take them.
  */
 export const LEGACY_IDS = new Set([
   "aerovla-sb",
@@ -9,6 +10,8 @@ export const LEGACY_IDS = new Set([
   "aintern",
   "aintern-harness",
   "aintern-harness-assets",
+  "aintern-import",
+  "aintern-import-1207",
   "aintern-landing",
   "api",
   "carrel",
@@ -19,7 +22,10 @@ export const LEGACY_IDS = new Set([
   "carrel-login-1206",
   "carrel-login-1206b",
   "carrel-login-1206c",
+  "carrel-simple",
   "carrel-stg",
+  "carrel-token-router",
+  "carrel-wiselab-1208",
   "catalog-form",
   "claims-model",
   "claims-model-assets",
@@ -82,6 +88,7 @@ export const LEGACY_IDS = new Set([
   "photo-3d-real",
   "plump-pt",
   "plump-pt-art",
+  "portal",
   "portal-receipts",
   "quadcam",
   "quadcam-gate",
@@ -144,16 +151,22 @@ export const LEGACY_IDS = new Set([
   "ui-spacing",
   "unkernel",
   "vacuum",
+  "vacuum-assets",
   "vacuum-panel",
   "vacuum-pcb",
+  "vacuum-place-1208",
   "video-ui-1204",
   "video-ui-1204b",
   "viewer",
   "voice",
   "white-1205",
   "white-subs-1205",
+  "wiselab",
   "www",
   "xmas",
+  "xmas-b0",
+  "xmas-trees",
+  "xmas-trees-art",
   "zyx",
   "zyx-activity-1206",
   "zyx-bubbles-1206",
@@ -165,9 +178,11 @@ export const LEGACY_IDS = new Set([
   "zyx-limits",
   "zyx-limits-1207",
   "zyx-liquid-glass",
+  "zyx-mac",
   "zyx-mat-glass",
   "zyx-material",
   "zyx-rich",
+  "zyx-rich-1207",
   "zyx-switch-photo-1206",
   "zyx-white",
 ])

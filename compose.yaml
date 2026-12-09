@@ -1,10 +1,14 @@
-# dev on Docker Compose: one web container and its page directory.
+# dev on Docker Compose: the web container, its page directory, and the old site's files.
 #
 #   printf 'DEV_VERSION=main\nDEV_TOKEN=<token>\nDEV_BIND=0.0.0.0\nDEV_PORT=3190\n' > .env
 #   docker compose up -d
 #
 # The pages are files in ./data/pages: a deploy or a restart keeps them. Back up ./data.
 # ./data must belong to uid 1000, the user in the image: mkdir -p data/pages && chown -R 1000:1000 data
+#
+# ./data/legacy holds the files of the old site (the dev-demo app on VM 118, retired 2026-12-09),
+# read-only. The legacy service serves them at the addresses the old site used; web sends every
+# path that is not its own there (LEGACY_ORIGIN).
 name: dev
 
 services:
@@ -17,6 +21,9 @@ services:
       DEV_TOKEN: ${DEV_TOKEN:-}
       PUBLIC_URL: ${PUBLIC_URL:-https://dev.zyx.tw}
       PAGES_DIR: /data/pages
+      LEGACY_ORIGIN: http://legacy:8080
+    depends_on:
+      - legacy
     volumes:
       - ./data:/data
     ports:
@@ -29,3 +36,39 @@ services:
       retries: 5
       start_period: 20s
       start_interval: 1s
+
+  legacy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /data
+      - /config
+    volumes:
+      - ./data/legacy:/srv:ro
+    configs:
+      - source: legacy
+        target: /etc/caddy/Caddyfile
+    mem_limit: 128m
+
+configs:
+  # The old site was next dev with public/ and a few rewrites. This keeps what it answered:
+  # /<name> is <name>.html, a trailing slash goes away with 308, three demos are directories
+  # with an index.html, and /vacuum/next went to /vacuum. Every other path is 404.
+  legacy:
+    content: |
+      {
+        admin off
+        auto_https off
+        persist_config off
+      }
+      :8080 {
+        root * /srv
+        @slash path_regexp slash ^(.+)/$$
+        redir @slash {re.slash.1} 308
+        @index path /made-motion /made-study /made-seeds
+        rewrite @index {path}/index.html
+        redir /vacuum/next /vacuum 307
+        try_files {path} {path}.html =404
+        file_server
+      }
