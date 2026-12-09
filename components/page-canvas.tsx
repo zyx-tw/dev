@@ -39,6 +39,45 @@ const COL_GAP = 128
 const ROW_GAP = 48
 const STUB_W = 240
 const PAD = 72
+/**
+ * Whether an element between `from` and `card` can still scroll by this
+ * wheel delta: then the browser scrolls it.
+ */
+function scrollsWithin(from: Element, card: Element, dx: number, dy: number) {
+  for (
+    let el: Element | null = from;
+    el && el !== card.parentElement;
+    el = el.parentElement
+  ) {
+    const st = getComputedStyle(el)
+    if (
+      dy !== 0 &&
+      /auto|scroll/.test(st.overflowY) &&
+      el.scrollHeight > el.clientHeight
+    ) {
+      const top = el.scrollTop
+      if (
+        (dy < 0 && top > 0) ||
+        (dy > 0 && top + el.clientHeight < el.scrollHeight - 1)
+      )
+        return true
+    }
+    if (
+      dx !== 0 &&
+      /auto|scroll/.test(st.overflowX) &&
+      el.scrollWidth > el.clientWidth
+    ) {
+      const left = el.scrollLeft
+      if (
+        (dx < 0 && left > 0) ||
+        (dx > 0 && left + el.clientWidth < el.scrollWidth - 1)
+      )
+        return true
+    }
+  }
+  return false
+}
+
 /** The smallest zoom at which body text still reads. */
 const LEGIBLE = 0.75
 /** Where the first view puts the top of the page, under the top corners. */
@@ -330,9 +369,22 @@ function Canvas({
     const s = stage.current
     if (!s) return
     const onWheel = (e: WheelEvent) => {
+      const zoom = e.ctrlKey || e.metaKey
+      // Inside a block the wheel scrolls the block, never the canvas: an
+      // inner scroller takes it, and at its end the wheel stops there.
+      if (!zoom && e.target instanceof Element) {
+        const card = e.target.closest("[data-block]")
+        if (card) {
+          // Shift turns a vertical wheel sideways.
+          const [dx, dy] =
+            e.shiftKey && e.deltaX === 0 ? [e.deltaY, 0] : [e.deltaX, e.deltaY]
+          if (!scrollsWithin(e.target, card, dx, dy)) e.preventDefault()
+          return
+        }
+      }
       e.preventDefault()
       const r = s.getBoundingClientRect()
-      if (e.ctrlKey || e.metaKey)
+      if (zoom)
         zoomAt(
           Math.exp(-e.deltaY * 0.01),
           e.clientX - r.left,
@@ -350,6 +402,31 @@ function Canvas({
     s.addEventListener("wheel", onWheel, { passive: false })
     return () => s.removeEventListener("wheel", onWheel)
   }, [apply, zoomAt])
+
+  // Touch: the stage leaves touch-action alone, so a finger on a block
+  // scrolls what is under it (a table, a frame's page). Everywhere else,
+  // and with two fingers, the browser's own pan and zoom are held off and
+  // the pointer handlers below move the canvas.
+  React.useEffect(() => {
+    const s = stage.current
+    if (!s) return
+    let own = false
+    const onStart = (e: TouchEvent) => {
+      own =
+        e.touches.length === 1 &&
+        e.target instanceof Element &&
+        e.target.closest("[data-block]") !== null
+    }
+    const onMove = (e: TouchEvent) => {
+      if (e.touches.length > 1 || !own) e.preventDefault()
+    }
+    s.addEventListener("touchstart", onStart, { passive: true })
+    s.addEventListener("touchmove", onMove, { passive: false })
+    return () => {
+      s.removeEventListener("touchstart", onStart)
+      s.removeEventListener("touchmove", onMove)
+    }
+  }, [])
 
   // Keys: 0 fits, + and - zoom about the middle.
   React.useEffect(() => {
@@ -378,6 +455,8 @@ function Canvas({
     from: { x: number; y: number }
     dist: number
     moved: boolean
+    /** One finger on a block: it scrolls the block, not the canvas. */
+    held?: boolean
   } | null>(null)
   const lastTap = React.useRef(0)
   // The card under the first finger: once the stage captures the pointer,
@@ -403,7 +482,13 @@ function Canvas({
         (e.target as HTMLElement).closest<HTMLElement>("[data-block]")?.dataset
           .block ?? null
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
-    stage.current?.setPointerCapture(e.pointerId)
+    // A finger on a block is not captured: the block scrolls under it.
+    if (
+      e.pointerType === "mouse" ||
+      pointers.current.size > 1 ||
+      !tapCard.current
+    )
+      stage.current?.setPointerCapture(e.pointerId)
     const m = midpoint()
     gesture.current = {
       start: { ...view.current },
@@ -411,7 +496,11 @@ function Canvas({
       dist: m.dist,
       moved: gesture.current?.moved ?? false,
     }
-    if (pointers.current.size === 1) gesture.current.moved = false
+    if (pointers.current.size === 1) {
+      gesture.current.moved = false
+      gesture.current.held =
+        e.pointerType !== "mouse" && tapCard.current !== null
+    }
   }
   const onPointerMove = (e: React.PointerEvent) => {
     if (!pointers.current.has(e.pointerId) || !gesture.current) return
@@ -424,6 +513,9 @@ function Canvas({
     )
       g.moved = true
     if (!g.moved) return
+    // A finger on a block moves the block's own content; a second finger
+    // still pinches the canvas.
+    if (g.held && pointers.current.size === 1) return
     stage.current?.setAttribute("data-dragging", "")
     const k =
       pointers.current.size > 1 && g.dist > 0
@@ -482,7 +574,7 @@ function Canvas({
         if (gesture.current) gesture.current.moved = true
         onPointerUp(e)
       }}
-      className="fixed inset-0 cursor-grab touch-none overflow-hidden select-none data-dragging:cursor-grabbing"
+      className="fixed inset-0 cursor-grab overflow-hidden overscroll-none select-none data-dragging:cursor-grabbing"
       style={{
         backgroundImage:
           "radial-gradient(var(--border) 1.2px, transparent 1.2px)",
@@ -581,7 +673,9 @@ function Canvas({
                   resolveFrame={links.resolveFrame}
                   resolveHref={links.resolveHref}
                   sortable={sortable}
-                  live={false}
+                  // A frame takes input in place, so it scrolls under the
+                  // pointer; its label and border still open the block.
+                  live={b.block.type === "frame"}
                   fill={Boolean(b.h) || b.block.type === "frame"}
                 />
               </div>
