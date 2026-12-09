@@ -39,8 +39,8 @@ const COL_GAP = 128
 const ROW_GAP = 48
 const STUB_W = 240
 const PAD = 72
-/** The smallest zoom the first view may use: text still reads at it. */
-const LEGIBLE = 0.5
+/** The smallest zoom at which body text still reads. */
+const LEGIBLE = 0.75
 /** Where the first view puts the top of the page, under the top corners. */
 const TOP = 64
 const MIN_ZOOM = 0.1
@@ -137,16 +137,13 @@ function arrange(
       stubs.map((s) => ({ id: `stub:${s.key}`, w: STUB_W }))
     )
   const order = [...cols.keys()].sort((a, b) => a - b)
-  const tall = (items: { id: string }[]) =>
-    items.reduce((sum, it) => sum + (heights.get(it.id) ?? 0), 0) +
-    ROW_GAP * Math.max(0, items.length - 1)
-  const tallest = Math.max(0, ...order.map((c) => tall(cols.get(c)!)))
   const boxes = new Map<string, Box>()
   let x = 0
   for (const c of order) {
     const items = cols.get(c)!
     const width = Math.max(...items.map((it) => it.w))
-    let y = (tallest - tall(items)) / 2
+    // Every column starts at the top, so reading starts in one line.
+    let y = 0
     for (const it of items) {
       const h = heights.get(it.id) ?? 0
       boxes.set(it.id, { x, y, w: it.w, h })
@@ -240,25 +237,6 @@ function Canvas({
     apply()
   }, [apply, bounds])
 
-  // The first view of a wide screen: the whole page when it stays legible,
-  // else the page's full width from its top (a long column reads at 1:1).
-  const start = React.useCallback(() => {
-    const s = stage.current
-    if (!s) return
-    const b = bounds()
-    const W = s.clientWidth
-    const H = s.clientHeight
-    const whole = Math.min(1, (W - 2 * PAD) / b.w, (H - 2 * PAD) / b.h)
-    const across = Math.min(1, (W - 2 * PAD) / b.w)
-    if (whole >= LEGIBLE || across < LEGIBLE) return fit()
-    view.current = {
-      k: across,
-      x: (W - b.w * across) / 2 - b.x * across,
-      y: TOP - b.y * across,
-    }
-    apply()
-  }, [apply, bounds, fit])
-
   const actual = React.useCallback(
     (focus?: string) => {
       const s = stage.current
@@ -275,6 +253,28 @@ function Canvas({
     },
     [apply, blocks, boxes]
   )
+
+  // The first view of a wide screen. A page with lines is a map: all of it.
+  // A page without is a document: all of it while text reads, else its full
+  // width from the top (a long column), else 1:1 on the first block.
+  const start = React.useCallback(() => {
+    const s = stage.current
+    if (!s) return
+    const b = bounds()
+    const W = s.clientWidth
+    const H = s.clientHeight
+    const whole = Math.min(1, (W - 2 * PAD) / b.w, (H - 2 * PAD) / b.h)
+    const across = Math.min(1, (W - 2 * PAD) / b.w)
+    if (edges.length > 0 || stubs.length > 0 || whole >= LEGIBLE) return fit()
+    // Too wide to read whole: start at 1:1 on the first block.
+    if (across < LEGIBLE) return actual()
+    view.current = {
+      k: across,
+      x: (W - b.w * across) / 2 - b.x * across,
+      y: TOP - b.y * across,
+    }
+    apply()
+  }, [apply, bounds, fit, actual, edges, stubs])
 
   const zoomAt = React.useCallback(
     (factor: number, cx: number, cy: number) => {
