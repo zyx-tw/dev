@@ -1,10 +1,16 @@
-# dev on Docker Compose: one web container and its page directory.
+# dev on Docker Compose: the web container, its page directory, and the old site's files.
 #
 #   printf 'DEV_VERSION=main\nDEV_TOKEN=<token>\nDEV_BIND=0.0.0.0\nDEV_PORT=3190\n' > .env
 #   docker compose up -d
 #
 # The pages are files in ./data/pages: a deploy or a restart keeps them. Back up ./data.
 # ./data must belong to uid 1000, the user in the image: mkdir -p data/pages && chown -R 1000:1000 data
+#
+# ./data/legacy holds the files of the old site (the dev-demo app on VM 118, retired 2026-12-09).
+# The legacy service serves them read-only at the addresses the old site used. web sends every
+# path that is not its own there (LEGACY_ORIGIN). The gateway also reads them on LEGACY_PORT when
+# web answers 404 or is down, so a rollback or a crash of web never hides an old address. Set
+# LEGACY_BIND=0.0.0.0 in .env for that. legacy refuses to start when ./data/legacy is missing.
 name: dev
 
 services:
@@ -17,8 +23,9 @@ services:
       DEV_TOKEN: ${DEV_TOKEN:-}
       PUBLIC_URL: ${PUBLIC_URL:-https://dev.zyx.tw}
       PAGES_DIR: /data/pages
+      LEGACY_ORIGIN: http://legacy:8080
     volumes:
-      - ./data:/data
+      - ./data/pages:/data/pages
     ports:
       - "${DEV_BIND:-127.0.0.1}:${DEV_PORT:-3190}:8080"
     mem_limit: 512m
@@ -29,3 +36,52 @@ services:
       retries: 5
       start_period: 20s
       start_interval: 1s
+
+  legacy:
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    restart: unless-stopped
+    tmpfs:
+      - /data
+      - /config
+    volumes:
+      - type: bind
+        source: ./data/legacy
+        target: /srv
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "${LEGACY_BIND:-127.0.0.1}:${LEGACY_PORT:-3191}:8080"
+    healthcheck:
+      # A file every copy of the tree has: an empty or wrong tree is unhealthy.
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/vacuum"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+      start_interval: 1s
+    configs:
+      - source: legacy
+        target: /etc/caddy/Caddyfile
+    mem_limit: 128m
+
+configs:
+  # The old site was next dev with public/ and a few rewrites. This keeps what it answered:
+  # /<name> is <name>.html, three demos are directories with an index.html, and /vacuum/next
+  # went to /vacuum. Every other path is 404, and nothing here redirects to a path it was
+  # given. web already turns a plain trailing slash into a 308.
+  legacy:
+    content: |
+      {
+        admin off
+        auto_https off
+        persist_config off
+      }
+      :8080 {
+        root * /srv
+        @index path /made-motion /made-study /made-seeds
+        rewrite @index {path}/index.html
+        redir /vacuum/next /vacuum 307
+        try_files {path} {path}.html =404
+        file_server
+      }
