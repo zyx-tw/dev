@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
-import { problems } from "@/lib/check"
+import { htmlProblems, problems } from "@/lib/check"
 import { parsePage } from "@/lib/page/parse"
 import { readTree, type Tree } from "@/lib/page/tree"
 import { blockId, place } from "@/lib/page-place"
@@ -36,6 +36,7 @@ Write a page as its tree, JSON:
 - Blocks: text {md}, images {items: [{src, alt?, caption?}]}, table {columns, rows, caption?}, card {title, subtitle?, value?, image?, icon?, href?}, stats {items: [{label, value, icon?, level?, progress?}]}, link {url, title?, site?}, sources {items: [{label, url?}]}, option {name, image?, summary?, points?, pick?}, button {label, href}, frame {src, embed?}, diagram {spec}.
 - An edge goes from a block id to a block id on the page, another page (/wiselab-net), a block on another page (/wiselab-net#hex) or a path on dev.zyx.tw (/tui-ideas.html). label and dashed are optional.
 - A frame shows a web page inside the block: a file stored with the page (demo.html, put it first), a path on dev.zyx.tw or an https URL.
+- An interactive page (filters, live data, a seat map) is one HTML file on the ui.zyx.tw kit: link https://ui.zyx.tw/kit/v1.css, load https://ui.zyx.tw/kit/v1.js and write controls with Zyx.ui (Select, Button, Tabs, Badge), layout with the kit's utilities. Never hand-write a theme, colors or font sizes: put and write report it. Starter: https://github.com/zyx-tw/ui/blob/main/registry/zyx/kit/README.md. Show it as a canvas page (src: the file) or as a frame block.
 - A diagram's spec is a Diagram v1 spec (nodes, buses, edges, groups): a network map or an architecture diagram. Never hand-write the SVG. Read the rules first: https://github.com/zyx-tw/ui/blob/main/registry/zyx/canvas/SPEC.md
 - draft: true keeps a page off the home map while you work on it.
 - A Markdown image does not load: put pictures in an images block. Pictures are files stored with the page (put them) or https://dev.zyx.tw/ URLs.
@@ -128,7 +129,10 @@ export function makeServer() {
           ? { page: stored.page }
           : { source: stored.source }),
         files,
-        problems: storedProblems(stored, files),
+        problems: [
+          ...storedProblems(stored, files),
+          ...(await storedHtmlProblems(id, files)),
+        ],
       })
     })
   )
@@ -168,7 +172,10 @@ export function makeServer() {
         if (page !== undefined) return writeTree(id, page)
         await writeSource(id, "page.md", Buffer.from(source!))
         const files = await filesOf(id)
-        return written(id, problems(source!, parsePage(source!), files))
+        return written(id, [
+          ...problems(source!, parsePage(source!), files),
+          ...(await storedHtmlProblems(id, files)),
+        ])
       }
     )
   )
@@ -224,7 +231,10 @@ export function makeServer() {
           }
         })
         const files = await filesOf(args.id)
-        return written(args.id, problems(null, parsed, files))
+        return written(args.id, [
+          ...problems(null, parsed, files),
+          ...(await storedHtmlProblems(args.id, files)),
+        ])
       }
     )
   )
@@ -273,8 +283,12 @@ export function makeServer() {
           return { name, body: Buffer.from(clean, "base64") }
         })
         await writeFiles(id, bodies)
+        const found = bodies.flatMap(({ name, body }) =>
+          /\.html?$/.test(name) ? htmlProblems(name, body.toString("utf8")) : []
+        )
         return text({
           id,
+          problems: found,
           written: bodies.map(({ name, body }) => ({
             name,
             bytes: body.length,
@@ -322,7 +336,10 @@ async function writeTree(id: string, value: unknown) {
   const parsed = readTree(value)
   await writeSource(id, "page.json", body)
   const files = await filesOf(id)
-  return written(id, problems(null, parsed, files))
+  return written(id, [
+    ...problems(null, parsed, files),
+    ...(await storedHtmlProblems(id, files)),
+  ])
 }
 
 function written(id: string, found: string[]) {
@@ -390,5 +407,16 @@ function edited(
   if (edit.title !== undefined) out.title = edit.title
   if (edit.draft !== undefined) out.draft = edit.draft || undefined
   if (!edges.length) delete out.edges
+  return out
+}
+
+/** What the HTML files stored with a page should fix. */
+async function storedHtmlProblems(id: string, files: string[]) {
+  const out: string[] = []
+  for (const file of files.filter((f) => /\.html?$/.test(f))) {
+    const path = join(pageDir(id), file)
+    if ((await stat(path)).size > 2_000_000) continue
+    out.push(...htmlProblems(file, await readFile(path, "utf8")))
+  }
   return out
 }

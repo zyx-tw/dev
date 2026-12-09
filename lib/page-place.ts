@@ -197,25 +197,31 @@ export function place(page: CanvasPage): Placement {
     if (e.to.kind === "block")
       into.set(e.to.id, [...(into.get(e.to.id) ?? []), e.from])
 
+  // A compare page reads left to right: what comes before the options, one
+  // column per option, then what follows them.
   let option = -1
+  let floor = 0
+  let widest = -1
   for (const b of blocks) {
     const written = int(b.block.col, 0, 1000)
     if (written !== undefined) {
       b.col = written
       option = -1
-      continue
-    }
-    if (page.layout === "compare" && b.block.type === "option") {
-      // A run of options takes one column each.
-      option = option < 0 ? 0 : option + 1
+    } else if (page.layout === "compare" && b.block.type === "option") {
+      option = option < 0 ? (widest < 0 ? 0 : widest + 1) : option + 1
       b.col = option
-      continue
+      floor = option + 1
+    } else {
+      option = -1
+      const sources = (into.get(b.id) ?? [])
+        .map((id) => byId.get(id)!)
+        .filter((s) => s.index < b.index)
+      b.col = Math.max(
+        floor,
+        sources.length ? Math.max(...sources.map((s) => s.col)) + 1 : 0
+      )
     }
-    option = -1
-    const sources = (into.get(b.id) ?? [])
-      .map((id) => byId.get(id)!)
-      .filter((s) => s.index < b.index)
-    b.col = sources.length ? Math.max(...sources.map((s) => s.col)) + 1 : 0
+    widest = Math.max(widest, b.col)
   }
 
   return { blocks, edges, problems }

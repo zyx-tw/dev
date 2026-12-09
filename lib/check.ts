@@ -185,3 +185,35 @@ function pictures(block: Block): string[] {
         out.push(item.src)
   return out
 }
+
+/** The kit every HTML page loads (ui.zyx.tw, registry/zyx/kit). */
+export const KIT = "https://ui.zyx.tw/kit/"
+/** A diagram page loads the Diagram runtime, which draws in the theme. */
+const DIAGRAM = "https://ui.zyx.tw/canvas/v1.js"
+
+/**
+ * What an HTML file stored with a page should fix: it loads the kit rather
+ * than a theme of its own, and writes no colors or font sizes of its own.
+ * A warning, not a refusal: a 3D scene or an old export may need its own.
+ */
+export function htmlProblems(name: string, html: string): string[] {
+  const out: string[] = []
+  const usesKit = html.includes(`${KIT}v1.css`) && html.includes(`${KIT}v1.js`)
+  if (!usesKit && !html.includes(DIAGRAM))
+    out.push(
+      `${name} does not load the ui.zyx.tw kit: link ${KIT}v1.css, load ${KIT}v1.js and write controls with Zyx.ui (starter: https://github.com/zyx-tw/ui/blob/main/registry/zyx/kit/README.md).`
+    )
+  const styles = [
+    ...[...html.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/gi)].map((m) => m[1]),
+    ...[...html.matchAll(/\sstyle\s*=\s*"([^"]*)"/gi)].map((m) => m[1]),
+  ].join("\n")
+  const literals = [
+    ...(styles.match(/#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|oklch)\(/gi) ?? []),
+    ...(styles.match(/font(?:-size)?\s*:[^;"]*\d+(?:px|pt)/gi) ?? []),
+  ]
+  if (literals.length)
+    out.push(
+      `${name} sets its own colors or sizes (${[...new Set(literals)].slice(0, 3).join(", ")}): use the kit's utilities (bg-muted, text-caption) instead.`
+    )
+  return out
+}

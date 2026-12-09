@@ -87,6 +87,12 @@ echo "/mcp write page and edit ok"
 out=$(rpc -H "authorization: Bearer $token" -d '{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"edit","arguments":{"id":"smoke-tree","link":[{"from":"a","to":"nope"}]}}}')
 grep -q 'not a block on this page' <<<"$out"
 echo "bad edge reported"
+# An HTML file with a theme of its own is reported; one on the kit is not.
+out=$(rpc -H "authorization: Bearer $token" -d '{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"put","arguments":{"id":"smoke-tree","files":[{"name":"own.html","content":"<style>body{color:#123456;font-size:14px}</style>"}]}}}')
+grep -q 'does not load the ui.zyx.tw kit' <<<"$out" && grep -q 'sets its own colors or sizes' <<<"$out"
+out=$(rpc -H "authorization: Bearer $token" -d '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"put","arguments":{"id":"smoke-tree","files":[{"name":"kit.html","content":"<link rel=\"stylesheet\" href=\"https://ui.zyx.tw/kit/v1.css\"><script src=\"https://ui.zyx.tw/kit/v1.js\"></script>"}]}}}')
+grep -qF '\"problems\": []' <<<"$out" || { echo "$out"; exit 1; }
+echo "html kit check ok"
 # What the tools refuse. Each refusal is a tool error and writes nothing.
 refused() {
   out=$(rpc -H "authorization: Bearer $token" -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}")
