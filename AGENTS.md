@@ -19,6 +19,7 @@ Rules for changing this repository.
 - `lib/pages.ts`: pages on disk, `<PAGES_DIR>/<id>/page.md` plus their files. `lib/names.ts`: the id and file name rules and the picture rule.
 - `lib/page/parse.ts` and `components/page-blocks.tsx` come from ui.zyx.tw (`@zyx/page-format`, `@zyx/page-blocks`). Change them in zyx-tw/ui first, then copy them here.
 - `app/mcp/route.ts` and `lib/mcp.ts`: the MCP tools (list, read, write, put, remove) behind `DEV_TOKEN`. `lib/store.ts` is the only code that writes to `PAGES_DIR`; `lib/check.ts` says what a page should fix.
+- A diagram page (network map, architecture diagram) is a `canvas` page whose HTML holds a Diagram v1 spec and loads `https://ui.zyx.tw/canvas/v1.js`. The runtime and its rules live in zyx-tw/ui (`registry/zyx/canvas/`); this app adds nothing for it.
 - `examples/`: one page per layout, the fixture of `deploy/smoke.sh`. Real pages live on the service, in its page directory.
 
 ## Rules

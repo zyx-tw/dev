@@ -27,6 +27,7 @@ A page is a Markdown file: front matter, then a body.
 - Front matter: flat key: value lines. v: 1, layout, title, and deck or src where the layout needs one.
 - Layouts: article (blocks top to bottom), compare (2 to 7 option blocks side by side), table (text, then exactly 1 table block), deck (deck: a slide.zyx.tw deck name), canvas (src: an HTML file, drawn full-bleed under the title), blank (src: an HTML file that is the whole page).
 - Blocks: a fence opened by \`\`\`kilo holds one JSON object with a string type: text {md}, images {items: [{src, alt?, caption?}]}, table {columns, rows, caption?}, card {title, subtitle?, value?, image?, icon?, href?}, stats {items: [{label, value, icon?, level?, progress?}]}, link {url, title?, site?}, sources {items: [{label, url?}]}, option {name, image?, summary?, points?, pick?}.
+- A network map or an architecture diagram is a canvas page that holds a Diagram v1 spec (JSON: nodes, buses, edges, groups) and loads https://ui.zyx.tw/canvas/v1.js. Never hand-write the SVG. Read the rules first: https://github.com/zyx-tw/ui/blob/main/registry/zyx/canvas/SPEC.md
 - Everything between kilo fences is Markdown. A Markdown image does not load: put pictures in an images block.
 - Pictures are files stored with the page (put them) or https://dev.zyx.tw/ URLs.
 - The full format: https://github.com/zyx-tw/ui/blob/main/registry/zyx/page/SPEC.md
