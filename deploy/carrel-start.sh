@@ -1,7 +1,7 @@
 #!/bin/sh
 # carrel-deployd (from land) runs this from the release directory on every
 # deploy and rollback. It points the Compose stack in /opt/dev at the image
-# in VERSION, reports ready once web is healthy, then follows the web logs.
+# in VERSION, reports ready once legacy and web are healthy, then follows the web logs.
 # The unit needs Type=notify and NotifyAccess=all.
 set -eu
 
@@ -32,6 +32,10 @@ for try in 1 2 3; do
   [ "$try" = 3 ] && exit 1
   sleep 2
 done
+# legacy serves the old site's files. Compose does not notice a change to its
+# inline config, so it is recreated on every deploy; it refuses to start
+# without ./data/legacy, and --wait fails the deploy if it is not healthy.
+docker compose up -d --wait --force-recreate legacy
 docker compose up -d --wait web
 systemd-notify --ready
 exec docker compose logs -f --since 1s web

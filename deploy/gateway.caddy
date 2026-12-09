@@ -1,20 +1,50 @@
-# The dev.zyx.tw blocks on the gateway (CT 200, /home/user/gateway/Caddyfile).
-# This app (VM 117:3190) answers every address. A path that is not one of its
-# own goes to the old site's files, which the legacy service in compose.yaml
-# serves read-only (LEGACY_ORIGIN). The old site, VM 118, was retired on
-# 2026-12-09; nothing here reaches it.
+# The dev.zyx.tw blocks on the gateway (CT 200). The gateway's Caddyfile lives
+# in zyx-tw/network (gateway/Caddyfile); change it there too. Nothing here
+# reaches VM 118, the old site, retired on 2026-12-09.
+
+# dev.zyx.tw pages (zyx-tw/dev), compose stack /opt/dev on VM 117. The app
+# answers first and serves the old site's files (VM 118, retired 2026-12-09)
+# through LEGACY_ORIGIN. When it answers 404, or is down, a read goes to the
+# legacy service directly (VM 117:3191), so a rollback or a crash of the app
+# never hides an old address. /mcp never falls back.
 dev.zyx.tw {
 	import access
 	header X-Robots-Tag "noindex, nofollow, noarchive"
-	# /mcp takes up to 32 MiB; proxyClientMaxBodySize in next.config.ts stays above it.
-	request_body {
-		max_size 33MiB
+
+	# Exact and case-sensitive, as the app matches it. The app's own limit is 32 MiB.
+	@mcp path_regexp ^/mcp$
+
+	route {
+		handle @mcp {
+			request_body {
+				max_size 33MiB
+			}
+			reverse_proxy 10.10.10.117:3190
+		}
+		handle {
+			reverse_proxy 10.10.10.117:3190 {
+				@missing status 404
+				handle_response @missing {
+					reverse_proxy 10.10.10.117:3191
+				}
+			}
+		}
 	}
-	reverse_proxy 10.10.10.117:3190
+
+	handle_errors 502 503 504 {
+		@read {
+			method GET HEAD
+			not path_regexp ^/mcp$
+		}
+		handle @read {
+			reverse_proxy 10.10.10.117:3191
+		}
+	}
 }
 
 # The vacuum-controller pages under their own host: list at /, 3D view at /3d,
 # BOM at /bom (dev.zyx.tw serves them as /vacuum, /vacuum-pcb and /vacuum/bom).
+# Only old files live here, so it reads them from the legacy service directly.
 vacuum.dev.zyx.tw {
 	import access
 	header X-Robots-Tag "noindex, nofollow, noarchive"
@@ -24,10 +54,11 @@ vacuum.dev.zyx.tw {
 	rewrite @root /vacuum
 	rewrite @viewer /vacuum-pcb
 	rewrite @bom /vacuum/bom
-	reverse_proxy 10.10.10.117:3190
+	reverse_proxy 10.10.10.117:3191
 }
 
-# The pack opening page (dev.zyx.tw/pack-open). Only the page and its own assets are served here.
+# The pack opening page (dev.zyx.tw/pack-open), read from the legacy service.
+# Only the page and its own assets are served here.
 gift.zyx.tw {
 	import access
 	header X-Robots-Tag "noindex, nofollow, noarchive"
@@ -35,10 +66,10 @@ gift.zyx.tw {
 	@assets path /pack-open-assets/* /pack-open-art/* /favicon.ico
 	handle @root {
 		rewrite * /pack-open.html
-		reverse_proxy 10.10.10.117:3190
+		reverse_proxy 10.10.10.117:3191
 	}
 	handle @assets {
-		reverse_proxy 10.10.10.117:3190
+		reverse_proxy 10.10.10.117:3191
 	}
 	handle {
 		respond 404
