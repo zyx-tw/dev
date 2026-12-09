@@ -220,7 +220,10 @@ function sitePath(target: string): string | null {
     ? target.slice("https://dev.zyx.tw".length)
     : target
   // A browser reads "\\" as "/", so "/\\host" would be "//host": another site.
-  return /^\/(?![/\\])[^\s\\]*$/.test(path) && !/%5c/i.test(path) ? path : null
+  return /^\/(?![/\\])[^\s\\]*$/.test(path) &&
+    !/%5c/i.test(path.split(/[?#]/)[0] ?? "")
+    ? path
+    : null
 }
 
 /** Whether the screen is 640px or wider; null until the client knows. */

@@ -7,7 +7,7 @@ import { z } from "zod"
 import { problems } from "@/lib/check"
 import { parsePage } from "@/lib/page/parse"
 import { readTree, type Tree } from "@/lib/page/tree"
-import { blockId } from "@/lib/page-place"
+import { blockId, place } from "@/lib/page-place"
 import { listStored, readStored, SOURCES, type Stored } from "@/lib/pages"
 import {
   filesOf,
@@ -347,7 +347,13 @@ function edited(
   }
 ): Record<string, unknown> {
   // Name every block, so an edit can find blocks written without an id.
-  let blocks = page.blocks.map((b, i) => ({ ...b, id: blockId(b, i) }))
+  // Name every block as the canvas does (a repeated id becomes b<n>), so an
+  // edit finds the block the reader sees under that id.
+  const ids = place(page).blocks.map((p) => p.id)
+  let blocks = page.blocks.map((b, i) => ({
+    ...b,
+    id: ids[i] ?? blockId(b, i),
+  }))
   let edges = (page.edges ?? []).filter(
     (e): e is Record<string, unknown> => typeof e === "object" && e !== null
   )

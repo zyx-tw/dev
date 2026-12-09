@@ -396,6 +396,8 @@ function Canvas({
 
   const onPointerDown = (e: React.PointerEvent) => {
     if ((e.target as HTMLElement).closest("a,button,[data-canvas-keep]")) return
+    // Only the main button pans and taps; a right click keeps its menu.
+    if (e.button !== 0) return
     if (pointers.current.size === 0)
       tapCard.current =
         (e.target as HTMLElement).closest<HTMLElement>("[data-block]")?.dataset
@@ -474,7 +476,12 @@ function Canvas({
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
-      onPointerCancel={onPointerUp}
+      onPointerCancel={(e) => {
+        // A cancelled gesture is no tap.
+        tapCard.current = null
+        if (gesture.current) gesture.current.moved = true
+        onPointerUp(e)
+      }}
       className="fixed inset-0 cursor-grab touch-none overflow-hidden select-none data-dragging:cursor-grabbing"
       style={{
         backgroundImage:

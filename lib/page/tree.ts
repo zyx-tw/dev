@@ -47,6 +47,8 @@ export function readTree(value: unknown): ParsedTree {
   if (typeof obj.deck === "string") page.deck = obj.deck
   if (typeof obj.src === "string") page.src = obj.src
   if (obj.draft === true) page.draft = true
+  else if (obj.draft !== undefined && obj.draft !== false)
+    errors.push("draft must be true or false: the page is public as it is.")
 
   if (!Array.isArray(obj.blocks)) {
     if (obj.blocks !== undefined) errors.push("blocks must be a list.")
@@ -125,14 +127,18 @@ export function liftHeadings(page: Tree): Tree {
   let carry: string | null = null
   for (const [i, block] of page.blocks.entries()) {
     let b = block
-    if (carry && !(typeof b.title === "string" && b.title.trim()))
-      b = { ...b, title: carry }
+    if (carry) b = { ...b, title: carry }
     carry = null
     if (b.type === "text" && typeof b.md === "string") {
       const lines = b.md.trimEnd().split("\n")
       const last = /^#{1,6}\s+(.+)$/.exec(lines.at(-1) ?? "")
-      // The last block keeps its closing heading: nothing follows to take it.
-      if (last?.[1] && i < page.blocks.length - 1) {
+      // The heading goes only to a next block without a title of its own;
+      // the last block keeps its closing heading.
+      const after = page.blocks[i + 1]
+      const free =
+        after !== undefined &&
+        !(typeof after.title === "string" && after.title.trim())
+      if (last?.[1] && free) {
         carry = last[1].trim()
         const rest = lines.slice(0, -1).join("\n").trimEnd()
         if (!rest) continue
