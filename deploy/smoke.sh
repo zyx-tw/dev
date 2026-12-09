@@ -93,6 +93,10 @@ grep -q 'does not load the ui.zyx.tw kit' <<<"$out" && grep -q 'sets its own col
 out=$(rpc -H "authorization: Bearer $token" -d '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"put","arguments":{"id":"smoke-tree","files":[{"name":"kit.html","content":"<link rel=\"stylesheet\" href=\"https://ui.zyx.tw/kit/v1.css\"><script src=\"https://ui.zyx.tw/kit/v1.js\"></script>"}]}}}')
 grep -qF '\"problems\": []' <<<"$out" || { echo "$out"; exit 1; }
 echo "html kit check ok"
+# An open page asks whether its HTML changed: a 304 until a put replaces it.
+etag=$(curl -sI "$base/smoke-tree/kit.html" | tr -d '\r' | awk -F': ' 'tolower($1)=="etag"{print $2}')
+[ -n "$etag" ] && [ "$(curl -s -o /dev/null -w '%{http_code}' -H "if-none-match: $etag" "$base/smoke-tree/kit.html")" = 304 ]
+echo "file etag ok"
 # What the tools refuse. Each refusal is a tool error and writes nothing.
 refused() {
   out=$(rpc -H "authorization: Bearer $token" -d "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}")

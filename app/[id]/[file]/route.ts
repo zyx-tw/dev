@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { readFile } from "node:fs/promises"
+import { readFile, stat } from "node:fs/promises"
 import { extname } from "node:path"
 
 import { SANDBOX } from "@/lib/frame"
@@ -55,10 +55,17 @@ export async function GET(
   const path = await storedFile(id, file)
   if (!path) return notFound()
   try {
+    // An open page asks whether its HTML changed: a 304 until a put replaces it.
+    const info = await stat(path)
+    const etag = `"f-${Math.round(info.mtimeMs * 1000).toString(36)}-${info.size.toString(36)}"`
+    const cached = { etag, "cache-control": "no-cache" }
+    if (request.headers.get("if-none-match") === etag)
+      return new Response(null, { status: 304, headers: cached })
     const body = await readFile(path)
     const type = TYPES[extname(file)]
     return new Response(body, {
       headers: {
+        ...cached,
         "content-type": type,
         "x-content-type-options": "nosniff",
         // SVG and HTML can run script: both get an opaque origin.

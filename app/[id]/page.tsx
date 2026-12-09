@@ -2,6 +2,7 @@ import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 
 import { TopCorners } from "@/components/corners"
+import { LiveFrame } from "@/components/live-frame"
 import { PageScreen } from "@/components/page-screen"
 import { SANDBOX } from "@/lib/frame"
 import type { Tree } from "@/lib/page/tree"
@@ -30,24 +31,12 @@ export default async function Page({ params, searchParams }: Props) {
   const trail = [{ label: "Dev", href: "/" }, { label: title }]
 
   if (page.layout === "blank")
-    return (
-      <iframe
-        src={`/${id}/${page.src}`}
-        title={title}
-        sandbox={SANDBOX}
-        className="fixed inset-0 size-full border-0"
-      />
-    )
+    return <LiveFrame id={id} page={page} sandbox={SANDBOX} />
 
   if (page.layout === "canvas")
     return (
       <>
-        <iframe
-          src={`/${id}/${page.src}`}
-          title={title}
-          sandbox={SANDBOX}
-          className="fixed inset-0 size-full border-0"
-        />
+        <LiveFrame id={id} page={page} sandbox={SANDBOX} />
         <TopCorners trail={trail} />
       </>
     )

@@ -4,6 +4,7 @@ import * as React from "react"
 import { useRouter } from "next/navigation"
 
 import { cornerLink, TopCorners, type Crumb } from "@/components/corners"
+import { isFramed, usePoll } from "@/components/live"
 import {
   BlockReader,
   PageCanvas,
@@ -18,8 +19,6 @@ import { cn } from "@/lib/utils"
 
 /** A file stored with a page that a frame may show. */
 const PAGE_HTML = /^[a-z0-9-]+\.html$/
-/** How often an open page asks whether it changed, in ms. */
-const POLL = 2500
 
 /**
  * A page on dev.zyx.tw: its canvas, its list (a phone's first view) and the
@@ -242,34 +241,12 @@ function useWide(): boolean | null {
 /** The page, kept up to date while it is open and visible. */
 function useLivePage(id: string, initial: Tree): Tree {
   const [page, setPage] = React.useState(initial)
-  React.useEffect(() => {
-    let etag: string | null = null
-    let stopped = false
-    let timer: ReturnType<typeof setTimeout>
-    const tick = async () => {
-      if (document.visibilityState === "visible") {
-        try {
-          const res = await fetch(`/${id}.json`, {
-            headers: etag ? { "if-none-match": etag } : {},
-            cache: "no-store",
-          })
-          const next = res.headers.get("etag")
-          if (res.status === 200) {
-            const tree = (await res.json()) as Tree
-            if (!stopped) setPage(tree)
-          }
-          if (next) etag = next
-        } catch {
-          // Offline for a moment: ask again on the next tick.
-        }
-      }
-      if (!stopped) timer = setTimeout(tick, POLL)
-    }
-    tick()
-    return () => {
-      stopped = true
-      clearTimeout(timer)
-    }
-  }, [id])
+  const router = useRouter()
+  usePoll(`/${id}.json`, async (res) => {
+    const tree = (await res.json()) as Tree
+    // A page rewritten as one HTML file is drawn by the server again.
+    if (isFramed(tree.layout)) router.refresh()
+    else setPage(tree)
+  })
   return page
 }
