@@ -1,0 +1,257 @@
+import { lookup } from "node:dns/promises"
+import { request } from "node:https"
+import { BlockList, isIP } from "node:net"
+import type { Tree } from "@/lib/page/tree"
+import { place } from "@/lib/page-place"
+
+/**
+ * Whether another site lets dev.zyx.tw show it in a frame. The server asks the
+ * site once (headers only) and remembers the answer; a page draws a site that
+ * refuses as a link card instead of a broken frame.
+ *
+ * The server fetches an address a page names, so the ask is fenced: https on
+ * port 443 only, every address the name resolves to must be public, the
+ * connection goes to the address that was checked (no second lookup), at
+ * most 3 redirects, each checked the same way, and 3 s in all. Nothing of the
+ * answer but the verdict leaves this file.
+ */
+
+/** The origin that embeds the frames. */
+const EMBEDDER = new URL(process.env.SITE_ORIGIN || "https://dev.zyx.tw")
+const TIMEOUT = 3000
+const HOPS = 3
+const TTL = 6 * 3600_000
+const CACHE_MAX = 500
+
+export type Embed = "allowed" | "refused" | "unknown"
+
+const cache = new Map<string, { verdict: Embed; at: number }>()
+
+/** Addresses the server must never connect to. */
+const PRIVATE = new BlockList()
+for (const [net, bits] of [
+  ["0.0.0.0", 8],
+  ["10.0.0.0", 8],
+  ["100.64.0.0", 10],
+  ["127.0.0.0", 8],
+  ["169.254.0.0", 16],
+  ["172.16.0.0", 12],
+  ["192.0.0.0", 24],
+  ["192.0.2.0", 24],
+  ["192.168.0.0", 16],
+  ["198.18.0.0", 15],
+  ["198.51.100.0", 24],
+  ["203.0.113.0", 24],
+  ["224.0.0.0", 4],
+  ["240.0.0.0", 4],
+] as const)
+  PRIVATE.addSubnet(net, bits, "ipv4")
+for (const [net, bits] of [
+  ["::", 128],
+  ["::1", 128],
+  ["64:ff9b::", 96],
+  ["100::", 64],
+  ["2001:db8::", 32],
+  ["fc00::", 7],
+  ["fe80::", 10],
+  ["ff00::", 8],
+] as const)
+  PRIVATE.addSubnet(net, bits, "ipv6")
+
+export function isPublic(address: string): boolean {
+  const family = isIP(address)
+  if (family === 4) return !PRIVATE.check(address, "ipv4")
+  if (family !== 6) return false
+  const lower = address.toLowerCase()
+  // An IPv4 address written as IPv6 is judged as IPv4.
+  const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
+  if (mapped) return isPublic(mapped[1])
+  if (lower.startsWith("::ffff:")) return false
+  return !PRIVATE.check(address, "ipv6")
+}
+
+/** The URL when the server may ask it at all, else null. */
+export function askable(src: string): URL | null {
+  if (!URL.canParse(src)) return null
+  const url = new URL(src)
+  if (url.protocol !== "https:" || url.port !== "") return null
+  if (url.username || url.password) return null
+  if (url.hostname === EMBEDDER.hostname) return null
+  // A bare address skips DNS but is held to the same rule below.
+  return url
+}
+
+/** What the site said last, without asking. */
+export function knownEmbed(src: string): Embed | undefined {
+  const hit = cache.get(src)
+  return hit && Date.now() - hit.at < TTL ? hit.verdict : undefined
+}
+
+/** Whether the site at `src` lets dev.zyx.tw frame it. Never throws. */
+export async function checkEmbed(src: string): Promise<Embed> {
+  const known = knownEmbed(src)
+  if (known) return known
+  const url = askable(src)
+  if (!url) return "unknown"
+  const deadline = Date.now() + TIMEOUT
+  let verdict: Embed = "unknown"
+  try {
+    verdict = await ask(url, deadline, HOPS)
+  } catch {
+    verdict = "unknown"
+  }
+  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value!)
+  cache.set(src, { verdict, at: Date.now() })
+  return verdict
+}
+
+async function ask(url: URL, deadline: number, hops: number): Promise<Embed> {
+  const host = url.hostname.replace(/^\[|\]$/g, "")
+  const addresses = isIP(host)
+    ? [{ address: host, family: isIP(host) }]
+    : await lookup(host, { all: true, verbatim: true })
+  if (!addresses.length || !addresses.every((a) => isPublic(a.address)))
+    return "unknown"
+  const pinned = addresses[0]
+  const left = deadline - Date.now()
+  if (left <= 0) return "unknown"
+
+  const res = await new Promise<{
+    status: number
+    headers: Record<string, string | string[] | undefined>
+  }>((resolve, reject) => {
+    const req = request(
+      {
+        host: pinned.address,
+        family: pinned.family,
+        port: 443,
+        servername: isIP(host) ? undefined : host,
+        path: url.pathname + url.search,
+        method: "GET",
+        headers: {
+          host: url.host,
+          "user-agent": "dev.zyx.tw frame check",
+          accept: "text/html",
+        },
+        timeout: left,
+      },
+      (r) => {
+        resolve({ status: r.statusCode ?? 0, headers: r.headers })
+        // Only the headers matter: drop the body unread.
+        r.destroy()
+      }
+    )
+    req.on("timeout", () => req.destroy(new Error("timeout")))
+    req.on("error", reject)
+    req.end()
+  })
+
+  if (res.status >= 300 && res.status < 400) {
+    const location = res.headers.location
+    if (hops <= 0 || typeof location !== "string") return "unknown"
+    if (!URL.canParse(location, url)) return "unknown"
+    const next = askable(new URL(location, url).href)
+    return next ? ask(next, deadline, hops - 1) : "unknown"
+  }
+  return framable(res.headers) ? "allowed" : "refused"
+}
+
+/** Whether these response headers let EMBEDDER frame the page. */
+export function framable(
+  headers: Record<string, string | string[] | undefined>
+): boolean {
+  const all = (name: string) => {
+    const v = headers[name]
+    return v === undefined ? [] : Array.isArray(v) ? v : [v]
+  }
+  // Every policy is enforced; one header may carry several, comma-separated.
+  const ancestors = all("content-security-policy")
+    .flatMap((h) => h.split(","))
+    .map((policy) =>
+      policy
+        .split(";")
+        .map((d) => d.trim().split(/\s+/))
+        .find((d) => d[0]?.toLowerCase() === "frame-ancestors")
+    )
+    .filter((d): d is string[] => d !== undefined)
+  // frame-ancestors wins over X-Frame-Options when it is there.
+  if (ancestors.length) return ancestors.every((d) => allows(d.slice(1)))
+  const xfo = all("x-frame-options").join(",").toLowerCase()
+  return !/\b(deny|sameorigin)\b/.test(xfo)
+}
+
+function allows(sources: string[]): boolean {
+  return sources.some((raw) => {
+    const s = raw.toLowerCase().replace(/\/$/, "")
+    if (s === "*" || s === "https:") return true
+    if (s.startsWith("'")) return false
+    const m = /^(?:(https?):\/\/)?(\*\.)?([^/:]+)(?::(\d+|\*))?$/.exec(s)
+    if (!m) return false
+    const [, scheme, wild, host, port] = m
+    if (scheme && scheme !== "https") return false
+    if (port && port !== "*" && port !== "443") return false
+    const own = EMBEDDER.hostname
+    return wild ? own.endsWith(`.${host}`) : own === host
+  })
+}
+
+type Raw = Record<string, unknown>
+
+const isObj = (v: unknown): v is Raw =>
+  typeof v === "object" && v !== null && !Array.isArray(v)
+
+/** The https frames of a tree's blocks that may still be embedded. */
+function frames(blocks: unknown): string[] {
+  if (!Array.isArray(blocks)) return []
+  const out = new Set<string>()
+  for (const b of blocks)
+    if (
+      isObj(b) &&
+      b.type === "frame" &&
+      typeof b.src === "string" &&
+      b.src.startsWith("https://") &&
+      b.embed !== false
+    )
+      out.add(b.src)
+  return [...out].slice(0, 20)
+}
+
+/** Ask every site a page frames (at most 20, in parallel); the answers are kept. */
+export async function askFrames(blocks: unknown) {
+  await Promise.all(frames(blocks).map((src) => checkEmbed(src)))
+}
+
+/**
+ * The tree with `embed: false` on each frame whose site refused, from the
+ * answers askFrames kept, and those sites. Synchronous: it runs inside the
+ * page's write queue, which never waits on the network.
+ */
+export function markRefused(value: unknown): {
+  value: unknown
+  refused: string[]
+} {
+  if (!isObj(value) || !Array.isArray(value.blocks))
+    return { value, refused: [] }
+  const refused: string[] = []
+  const blocks = value.blocks.map((b) => {
+    if (
+      isObj(b) &&
+      b.type === "frame" &&
+      typeof b.src === "string" &&
+      b.embed !== false &&
+      knownEmbed(b.src) === "refused"
+    ) {
+      refused.push(b.src)
+      return { ...b, embed: false }
+    }
+    return b
+  })
+  return { value: { ...value, blocks }, refused: [...new Set(refused)] }
+}
+
+/** The frames of a Markdown page whose site refuses, for the writer to mark. */
+export async function refusedIn(page: Tree): Promise<string[]> {
+  const blocks = place(page).blocks.map((b) => b.block as unknown)
+  await askFrames(blocks)
+  return frames(blocks).filter((src) => knownEmbed(src) === "refused")
+}
