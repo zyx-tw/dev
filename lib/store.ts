@@ -104,12 +104,14 @@ export function writeSource(id: string, kind: SourceName, body: Buffer) {
  */
 export function updateSource<T>(
   id: string,
-  change: () => Promise<{ kind: SourceName; body: Buffer; result: T }>
-): Promise<T> {
+  change: () => Promise<{ kind: SourceName; body: Buffer; result: T } | null>
+): Promise<T | null> {
   return queued(id, async () => {
-    const { kind, body, result } = await change()
-    await replaceSource(id, kind, body)
-    return result
+    // null: nothing to change, nothing is written.
+    const next = await change()
+    if (!next) return null
+    await replaceSource(id, next.kind, next.body)
+    return next.result
   })
 }
 
@@ -128,10 +130,14 @@ export async function removePage(id: string, name?: string) {
     throw new StoreError("Remove the whole page by leaving file out.")
   if (name !== undefined && !FILE.test(name))
     throw new StoreError(`${name} is not a page file: ${NAMES}.`)
-  const dir = await ownDir(id, false)
-  if (!dir) throw new StoreError(`There is no page ${id}.`)
-  if (name === undefined) return rm(dir, { recursive: true, force: true })
-  await rm(join(/* turbopackIgnore: true */ dir, name), { force: true })
+  // In the page's queue: a change already waiting (a frame marked after a
+  // write) runs first and finds no page afterwards, so it cannot restore it.
+  return queued(id, async () => {
+    const dir = await ownDir(id, false)
+    if (!dir) throw new StoreError(`There is no page ${id}.`)
+    if (name === undefined) return rm(dir, { recursive: true, force: true })
+    await rm(join(/* turbopackIgnore: true */ dir, name), { force: true })
+  })
 }
 
 /** An error the caller made, shown to it as written. */

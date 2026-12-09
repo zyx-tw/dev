@@ -5,6 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
 import { htmlProblems, problems } from "@/lib/check"
+import { askFrames, FRAMES_MAX, markRefused, refusedIn } from "@/lib/embed"
 import { parsePage } from "@/lib/page/parse"
 import { readTree, type Tree } from "@/lib/page/tree"
 import { blockId, place } from "@/lib/page-place"
@@ -35,7 +36,7 @@ Write a page as its tree, JSON:
 - Do not write coordinates. A block without col goes one column right of the furthest earlier block with an edge to it, else column 0; a column runs top to bottom in list order. The list order is the reading order on a phone.
 - Blocks: text {md}, images {items: [{src, alt?, caption?}]}, table {columns, rows, caption?}, card {title, subtitle?, value?, image?, icon?, href?}, stats {items: [{label, value, icon?, level?, progress?}]}, link {url, title?, site?}, sources {items: [{label, url?}]}, option {name, image?, summary?, points?, pick?}, button {label, href}, frame {src, embed?}, diagram {spec}.
 - An edge goes from a block id to a block id on the page, another page (/wiselab-net), a block on another page (/wiselab-net#hex) or a path on dev.zyx.tw (/tui-ideas.html). label and dashed are optional.
-- A frame shows a web page inside the block: a file stored with the page (demo.html, put it first), a path on dev.zyx.tw or an https URL.
+- A frame shows a web page inside the block: a file stored with the page (demo.html, put it first), a path on dev.zyx.tw or an https URL. A site that refuses to be framed gets "embed": false (a link card); write and edit report it.
 - An interactive page (filters, live data, a seat map) is one HTML file on the ui.zyx.tw kit: link https://ui.zyx.tw/kit/v1.css, load https://ui.zyx.tw/kit/v1.js and write controls with Zyx.ui (Select, Button, Tabs, Badge), layout with the kit's utilities. Never hand-write a theme, colors or font sizes: put and write report it. Starter: https://github.com/zyx-tw/ui/blob/main/registry/zyx/kit/README.md. Show it as a canvas page (src: the file) or as a frame block.
 - A diagram's spec is a Diagram v1 spec (nodes, buses, edges, groups): a network map or an architecture diagram. Never hand-write the SVG. Read the rules first: https://github.com/zyx-tw/ui/blob/main/registry/zyx/canvas/SPEC.md
 - draft: true keeps a page off the home map while you work on it.
@@ -172,9 +173,11 @@ export function makeServer() {
         if (page !== undefined) return writeTree(id, page)
         await writeSource(id, "page.md", Buffer.from(source!))
         const files = await filesOf(id)
+        const parsed = parsePage(source!)
         return written(id, [
-          ...problems(source!, parsePage(source!), files),
+          ...problems(source!, parsed, files),
           ...(await storedHtmlProblems(id, files)),
+          ...(await embedProblems(parsed.page)),
         ])
       }
     )
@@ -219,7 +222,7 @@ export function makeServer() {
         title?: string
         draft?: boolean
       }) => {
-        const parsed = await updateSource(args.id, async () => {
+        const parsed = (await updateSource(args.id, async () => {
           const stored = await readStored(args.id)
           if (!stored)
             throw new StoreError(`There is no page ${args.id}. Write it first.`)
@@ -229,11 +232,12 @@ export function makeServer() {
             body: treeBody(value),
             result: readTree(value),
           }
-        })
+        }))!
         const files = await filesOf(args.id)
         return written(args.id, [
           ...problems(null, parsed, files),
           ...(await storedHtmlProblems(args.id, files)),
+          ...(await markFrames(args.id)),
         ])
       }
     )
@@ -339,7 +343,77 @@ async function writeTree(id: string, value: unknown) {
   return written(id, [
     ...problems(null, parsed, files),
     ...(await storedHtmlProblems(id, files)),
+    ...(await markFrames(id)),
   ])
+}
+
+/** What a Markdown page should mark: frames of sites that refuse to be framed. */
+async function embedProblems(page: Tree) {
+  const { refused, skipped } = await refusedIn(page)
+  return [
+    ...refused.map(
+      (src) =>
+        `frame ${src}: that site does not let dev.zyx.tw frame it. Add "embed": false to the block (it then shows a link card), or link to it with a button.`
+    ),
+    ...skippedProblem(skipped),
+  ]
+}
+
+function skippedProblem(skipped: number) {
+  return skipped
+    ? [
+        `${skipped} frames were not checked (at most ${FRAMES_MAX} new sites per write): write again to check them.`,
+      ]
+    : []
+}
+
+/**
+ * After a JSON page is stored: ask the sites its frames name, then mark the
+ * ones that refused `embed: false` on the page as it is now. The content is
+ * stored before any site is asked, and the marking is its own queued change
+ * on the latest page, so a slow site never holds or undoes another write.
+ */
+async function markFrames(id: string): Promise<string[]> {
+  const stored = await readStored(id)
+  if (!stored || stored.kind !== "page.json") return []
+  const skipped = await askFrames(stored.page.blocks)
+  let refused: string[] = []
+  let tooBig = false
+  await updateSource(id, async () => {
+    const now = await readStored(id)
+    if (!now || now.kind !== "page.json") return null
+    // Patch the stored JSON itself, not the parsed view: every other field
+    // and block stays as written.
+    let raw: unknown
+    try {
+      raw = JSON.parse(now.source)
+    } catch {
+      return null
+    }
+    const marked = markRefused(raw)
+    if (!marked.refused.length) return null
+    let body: Buffer
+    try {
+      body = treeBody(marked.value)
+    } catch {
+      tooBig = true
+      return null
+    }
+    refused = marked.refused
+    return { kind: "page.json", body, result: null }
+  })
+  return [
+    ...refused.map(
+      (src) =>
+        `frame ${src}: that site does not let dev.zyx.tw frame it, so the block now has "embed": false and shows a link card.`
+    ),
+    ...(tooBig
+      ? [
+          `Some frames refuse to be framed, but marking them would take the page over 1 MB: add "embed": false yourself.`,
+        ]
+      : []),
+    ...skippedProblem(skipped),
+  ]
 }
 
 function written(id: string, found: string[]) {
