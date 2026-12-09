@@ -349,10 +349,22 @@ async function writeTree(id: string, value: unknown) {
 
 /** What a Markdown page should mark: frames of sites that refuse to be framed. */
 async function embedProblems(page: Tree) {
-  return (await refusedIn(page)).map(
-    (src) =>
-      `frame ${src}: that site does not let dev.zyx.tw frame it. Add "embed": false to the block (it then shows a link card), or link to it with a button.`
-  )
+  const { refused, skipped } = await refusedIn(page)
+  return [
+    ...refused.map(
+      (src) =>
+        `frame ${src}: that site does not let dev.zyx.tw frame it. Add "embed": false to the block (it then shows a link card), or link to it with a button.`
+    ),
+    ...skippedProblem(skipped),
+  ]
+}
+
+function skippedProblem(skipped: number) {
+  return skipped
+    ? [
+        `${skipped} frames were not checked (at most ${FRAMES_MAX} new sites per write): write again to check them.`,
+      ]
+    : []
 }
 
 /**
@@ -366,24 +378,41 @@ async function markFrames(id: string): Promise<string[]> {
   if (!stored || stored.kind !== "page.json") return []
   const skipped = await askFrames(stored.page.blocks)
   let refused: string[] = []
+  let tooBig = false
   await updateSource(id, async () => {
     const now = await readStored(id)
     if (!now || now.kind !== "page.json") return null
-    const marked = markRefused(now.page)
+    // Patch the stored JSON itself, not the parsed view: every other field
+    // and block stays as written.
+    let raw: unknown
+    try {
+      raw = JSON.parse(now.source)
+    } catch {
+      return null
+    }
+    const marked = markRefused(raw)
     if (!marked.refused.length) return null
+    let body: Buffer
+    try {
+      body = treeBody(marked.value)
+    } catch {
+      tooBig = true
+      return null
+    }
     refused = marked.refused
-    return { kind: "page.json", body: treeBody(marked.value), result: null }
+    return { kind: "page.json", body, result: null }
   })
   return [
     ...refused.map(
       (src) =>
         `frame ${src}: that site does not let dev.zyx.tw frame it, so the block now has "embed": false and shows a link card.`
     ),
-    ...(skipped
+    ...(tooBig
       ? [
-          `${skipped} frames were not checked (at most ${FRAMES_MAX} new sites per write): write again to check them.`,
+          `Some frames refuse to be framed, but marking them would take the page over 1 MB: add "embed": false yourself.`,
         ]
       : []),
+    ...skippedProblem(skipped),
   ]
 }
 

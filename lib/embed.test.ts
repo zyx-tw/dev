@@ -113,6 +113,15 @@ describe("framable", () => {
   })
 })
 
+test("ports follow the scheme's default", () => {
+  const csp = (v: string) =>
+    framable({ "content-security-policy": `frame-ancestors ${v}` })
+  expect(csp("https://dev.zyx.tw:443")).toBe(true)
+  expect(csp("dev.zyx.tw:80")).toBe(false)
+  expect(csp("http://dev.zyx.tw:80")).toBe(true)
+  expect(csp("wss:")).toBe(false)
+})
+
 describe("checkEmbed", () => {
   test("never connects to a private address", async () => {
     expect(await checkEmbed("https://127.0.0.1/")).toBe("unknown")

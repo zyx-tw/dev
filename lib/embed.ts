@@ -202,24 +202,31 @@ export function framable(
 }
 
 function allows(sources: string[]): boolean {
+  const own = EMBEDDER.hostname
+  const scheme = EMBEDDER.protocol.slice(0, -1)
+  const port = EMBEDDER.port || (scheme === "https" ? "443" : "80")
   return sources.some((raw) => {
     const s = raw.toLowerCase().replace(/\/$/, "")
-    if (s === "*" || s === "https:" || s === "http:") return true
+    if (s === "*") return true
+    // A scheme source: the same scheme, or http: also allowing https (CSP3).
+    if (/^[a-z][a-z0-9+.-]*:$/.test(s))
+      return s === `${scheme}:` || (s === "http:" && scheme === "https")
     if (s.startsWith("'")) return false
-    const m = /^(?:(https?):\/\/)?(\*\.)?([^/:]+)(?::(\d+|\*))?$/.exec(s)
+    const m =
+      /^(?:([a-z][a-z0-9+.-]*):\/\/)?(\*\.)?([^/:]+)(?::(\d+|\*))?$/.exec(s)
     if (!m) return false
-    const [, scheme, wild, host, port] = m
-    // CSP3: an http source also matches the https origin of the same host.
-    if (scheme && scheme !== "https" && scheme !== "http") return false
-    const want = EMBEDDER.port || "443"
-    if (
-      port &&
-      port !== "*" &&
-      port !== want &&
-      !(scheme === "http" && port === "80" && want === "443")
-    )
-      return false
-    const own = EMBEDDER.hostname
+    const [, srcScheme, wild, host, srcPort] = m
+    // An http source also matches https, never the other way (CSP3).
+    const upgraded = srcScheme === "http" && scheme === "https"
+    if (srcScheme && srcScheme !== scheme && !upgraded) return false
+    if (srcPort !== "*") {
+      // An omitted port is the default port of the source's scheme; an http
+      // source upgraded to https also matches 443 for its 80.
+      const base = srcScheme ?? scheme
+      const want = srcPort ?? (base === "https" ? "443" : "80")
+      const ok = want === port || (upgraded && want === "80" && port === "443")
+      if (!ok) return false
+    }
     return wild ? own.endsWith(`.${host}`) : own === host
   })
 }
@@ -238,8 +245,8 @@ function frames(blocks: unknown): string[] {
       isObj(b) &&
       b.type === "frame" &&
       typeof b.src === "string" &&
-      b.src.startsWith("https://") &&
-      b.embed === undefined
+      b.embed === undefined &&
+      askable(b.src) !== null
     )
       out.add(b.src)
   return [...out]
@@ -281,8 +288,13 @@ export function markRefused(value: unknown): {
 }
 
 /** The frames of a Markdown page whose site refuses, for the writer to mark. */
-export async function refusedIn(page: Tree): Promise<string[]> {
+export async function refusedIn(
+  page: Tree
+): Promise<{ refused: string[]; skipped: number }> {
   const blocks = place(page).blocks.map((b) => b.block as unknown)
-  await askFrames(blocks)
-  return frames(blocks).filter((src) => knownEmbed(src) === "refused")
+  const skipped = await askFrames(blocks)
+  return {
+    refused: frames(blocks).filter((src) => knownEmbed(src) === "refused"),
+    skipped,
+  }
 }
