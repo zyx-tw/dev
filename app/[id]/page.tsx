@@ -23,11 +23,6 @@ export default async function Page({ params }: Props) {
   const { page } = stored
   const title = page.title || id
   const trail = [{ label: "Dev", href: "/" }, { label: title }]
-  const source = (
-    <a href={`/${id}.md`} className="uppercase">
-      Source
-    </a>
-  )
 
   if (page.layout === "blank")
     return (
@@ -42,7 +37,7 @@ export default async function Page({ params }: Props) {
   if (page.layout === "canvas")
     return (
       <>
-        <TopCorners trail={trail} nav={source} />
+        <TopCorners trail={trail} />
         <iframe
           src={`/${id}/${page.src}`}
           title={title}
@@ -53,12 +48,7 @@ export default async function Page({ params }: Props) {
     )
 
   return (
-    <TaskShell
-      title={title}
-      trail={trail}
-      actions={source}
-      wide={page.layout !== "article"}
-    >
+    <TaskShell title={title} trail={trail} wide={page.layout !== "article"}>
       {page.layout === "deck" && (
         <iframe
           src={`https://slide.zyx.tw/${page.deck}`}
