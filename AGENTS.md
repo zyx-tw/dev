@@ -26,7 +26,7 @@ Rules for changing this repository.
 
 1. The page format is `registry/zyx/page/SPEC.md` in zyx-tw/ui. This app never adds a field the spec does not have.
 2. A page's own HTML and SVG run from an opaque origin: the iframe carries `sandbox` without `allow-same-origin`, and the file's response carries the same CSP `sandbox`. Keep both.
-3. An address the old site served keeps working. The old site (VM 118) was retired on 2026-12-09; its files are `./data/legacy` on the service, served read-only by the `legacy` service in `compose.yaml`. That tree is frozen: new pages go through the MCP tools, never into it. A change to `proxy.ts` or the legacy config is tested with the old addresses in the sandbox kit (`deploy/legacy-diff.sh`).
+3. An address the old site served keeps working. The old site (VM 118) was retired on 2026-12-09; its files are `./data/legacy` on the service, served read-only by the `legacy` service in `compose.yaml`. That tree is frozen: new pages go through the MCP tools, never into it. One exception: the vacuum pages (`vacuum*`, `vacuum-assets/`) are a static export of the fde workspace, and a firmware or board change rebuilds them with `vacuum-export.sh` in the sandbox kit, then copies the tree to the service. A change to `proxy.ts` or the legacy config is tested with the old addresses in the sandbox kit (`deploy/legacy-diff.sh`).
 4. Pages are not in the image. Nothing in the app writes to `PAGES_DIR` except `lib/store.ts`, which the MCP tools call.
 5. A change passes `bunx prettier --check`, `bun run lint`, `bun run typecheck` and `bash deploy/smoke.sh` against the built image.
 6. `proxyClientMaxBodySize` in `next.config.ts` stays above the /mcp limit: the proxy cuts a longer body without an error.
