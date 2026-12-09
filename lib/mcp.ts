@@ -5,7 +5,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
 import { htmlProblems, problems } from "@/lib/check"
-import { askFrames, markRefused, refusedIn } from "@/lib/embed"
+import { askFrames, FRAMES_MAX, markRefused, refusedIn } from "@/lib/embed"
 import { parsePage } from "@/lib/page/parse"
 import { readTree, type Tree } from "@/lib/page/tree"
 import { blockId, place } from "@/lib/page-place"
@@ -222,26 +222,22 @@ export function makeServer() {
         title?: string
         draft?: boolean
       }) => {
-        await askFrames(args.set)
-        let refused: string[] = []
-        const parsed = await updateSource(args.id, async () => {
+        const parsed = (await updateSource(args.id, async () => {
           const stored = await readStored(args.id)
           if (!stored)
             throw new StoreError(`There is no page ${args.id}. Write it first.`)
-          const marked = markRefused(edited(stored.page, args))
-          const value = marked.value
-          refused = marked.refused
+          const value = edited(stored.page, args)
           return {
             kind: "page.json",
             body: treeBody(value),
             result: readTree(value),
           }
-        })
+        }))!
         const files = await filesOf(args.id)
         return written(args.id, [
           ...problems(null, parsed, files),
           ...(await storedHtmlProblems(args.id, files)),
-          ...markedProblems(refused),
+          ...(await markFrames(args.id)),
         ])
       }
     )
@@ -339,9 +335,7 @@ function treeBody(value: unknown): Buffer {
   return body
 }
 
-async function writeTree(id: string, raw: unknown) {
-  await askFrames((raw as { blocks?: unknown } | null)?.blocks)
-  const { value, refused } = markRefused(raw)
+async function writeTree(id: string, value: unknown) {
   const body = treeBody(value)
   const parsed = readTree(value)
   await writeSource(id, "page.json", body)
@@ -349,7 +343,7 @@ async function writeTree(id: string, raw: unknown) {
   return written(id, [
     ...problems(null, parsed, files),
     ...(await storedHtmlProblems(id, files)),
-    ...markedProblems(refused),
+    ...(await markFrames(id)),
   ])
 }
 
@@ -361,12 +355,36 @@ async function embedProblems(page: Tree) {
   )
 }
 
-/** What the write did to frames of sites that refuse to be framed. */
-function markedProblems(refused: string[]) {
-  return refused.map(
-    (src) =>
-      `frame ${src}: that site does not let dev.zyx.tw frame it, so the block now has "embed": false and shows a link card.`
-  )
+/**
+ * After a JSON page is stored: ask the sites its frames name, then mark the
+ * ones that refused `embed: false` on the page as it is now. The content is
+ * stored before any site is asked, and the marking is its own queued change
+ * on the latest page, so a slow site never holds or undoes another write.
+ */
+async function markFrames(id: string): Promise<string[]> {
+  const stored = await readStored(id)
+  if (!stored || stored.kind !== "page.json") return []
+  const skipped = await askFrames(stored.page.blocks)
+  let refused: string[] = []
+  await updateSource(id, async () => {
+    const now = await readStored(id)
+    if (!now || now.kind !== "page.json") return null
+    const marked = markRefused(now.page)
+    if (!marked.refused.length) return null
+    refused = marked.refused
+    return { kind: "page.json", body: treeBody(marked.value), result: null }
+  })
+  return [
+    ...refused.map(
+      (src) =>
+        `frame ${src}: that site does not let dev.zyx.tw frame it, so the block now has "embed": false and shows a link card.`
+    ),
+    ...(skipped
+      ? [
+          `${skipped} frames were not checked (at most ${FRAMES_MAX} new sites per write): write again to check them.`,
+        ]
+      : []),
+  ]
 }
 
 function written(id: string, found: string[]) {

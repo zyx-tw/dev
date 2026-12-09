@@ -16,12 +16,21 @@ import { place } from "@/lib/page-place"
  * answer but the verdict leaves this file.
  */
 
-/** The origin that embeds the frames. */
-const EMBEDDER = new URL(process.env.SITE_ORIGIN || "https://dev.zyx.tw")
+/** The origin that embeds the frames: the same public URL the MCP tools use. */
+const EMBEDDER = new URL(process.env.PUBLIC_URL || "https://dev.zyx.tw")
 const TIMEOUT = 3000
 const HOPS = 3
-const TTL = 6 * 3600_000
+/** How long an answer holds: a site's own answer for hours, no answer for minutes. */
+const TTL = {
+  allowed: 6 * 3600_000,
+  refused: 6 * 3600_000,
+  unknown: 5 * 60_000,
+}
 const CACHE_MAX = 500
+/** A longer URL is never asked: it bounds what the cache holds. */
+const URL_MAX = 2048
+/** At most this many sites are asked per write. */
+export const FRAMES_MAX = 20
 
 export type Embed = "allowed" | "refused" | "unknown"
 
@@ -46,15 +55,14 @@ for (const [net, bits] of [
   ["240.0.0.0", 4],
 ] as const)
   PRIVATE.addSubnet(net, bits, "ipv4")
+/** IPv6: only global unicast (2000::/3), less its special ranges. */
+const GLOBAL6 = new BlockList()
+GLOBAL6.addSubnet("2000::", 3, "ipv6")
 for (const [net, bits] of [
-  ["::", 128],
-  ["::1", 128],
-  ["64:ff9b::", 96],
-  ["100::", 64],
+  ["2001::", 23],
   ["2001:db8::", 32],
-  ["fc00::", 7],
-  ["fe80::", 10],
-  ["ff00::", 8],
+  ["2002::", 16],
+  ["3fff::", 20],
 ] as const)
   PRIVATE.addSubnet(net, bits, "ipv6")
 
@@ -67,16 +75,16 @@ export function isPublic(address: string): boolean {
   const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(lower)
   if (mapped) return isPublic(mapped[1])
   if (lower.startsWith("::ffff:")) return false
-  return !PRIVATE.check(address, "ipv6")
+  return GLOBAL6.check(address, "ipv6") && !PRIVATE.check(address, "ipv6")
 }
 
 /** The URL when the server may ask it at all, else null. */
 export function askable(src: string): URL | null {
-  if (!URL.canParse(src)) return null
+  if (src.length > URL_MAX || !URL.canParse(src)) return null
   const url = new URL(src)
   if (url.protocol !== "https:" || url.port !== "") return null
   if (url.username || url.password) return null
-  if (url.hostname === EMBEDDER.hostname) return null
+  if (url.hostname.replace(/\.$/, "") === EMBEDDER.hostname) return null
   // A bare address skips DNS but is held to the same rule below.
   return url
 }
@@ -84,7 +92,7 @@ export function askable(src: string): URL | null {
 /** What the site said last, without asking. */
 export function knownEmbed(src: string): Embed | undefined {
   const hit = cache.get(src)
-  return hit && Date.now() - hit.at < TTL ? hit.verdict : undefined
+  return hit && Date.now() - hit.at < TTL[hit.verdict] ? hit.verdict : undefined
 }
 
 /** Whether the site at `src` lets dev.zyx.tw frame it. Never throws. */
@@ -93,10 +101,19 @@ export async function checkEmbed(src: string): Promise<Embed> {
   if (known) return known
   const url = askable(src)
   if (!url) return "unknown"
-  const deadline = Date.now() + TIMEOUT
+  // One wall-clock limit over every lookup, handshake and header of every
+  // hop: on expiry the request is aborted and the answer is unknown.
+  const signal = AbortSignal.timeout(TIMEOUT)
   let verdict: Embed = "unknown"
   try {
-    verdict = await ask(url, deadline, HOPS)
+    verdict = await Promise.race([
+      ask(url, signal, HOPS),
+      new Promise<Embed>((resolve) =>
+        signal.addEventListener("abort", () => resolve("unknown"), {
+          once: true,
+        })
+      ),
+    ])
   } catch {
     verdict = "unknown"
   }
@@ -105,7 +122,11 @@ export async function checkEmbed(src: string): Promise<Embed> {
   return verdict
 }
 
-async function ask(url: URL, deadline: number, hops: number): Promise<Embed> {
+async function ask(
+  url: URL,
+  signal: AbortSignal,
+  hops: number
+): Promise<Embed> {
   const host = url.hostname.replace(/^\[|\]$/g, "")
   const addresses = isIP(host)
     ? [{ address: host, family: isIP(host) }]
@@ -113,8 +134,7 @@ async function ask(url: URL, deadline: number, hops: number): Promise<Embed> {
   if (!addresses.length || !addresses.every((a) => isPublic(a.address)))
     return "unknown"
   const pinned = addresses[0]
-  const left = deadline - Date.now()
-  if (left <= 0) return "unknown"
+  if (signal.aborted) return "unknown"
 
   const res = await new Promise<{
     status: number
@@ -133,7 +153,7 @@ async function ask(url: URL, deadline: number, hops: number): Promise<Embed> {
           "user-agent": "dev.zyx.tw frame check",
           accept: "text/html",
         },
-        timeout: left,
+        signal,
       },
       (r) => {
         resolve({ status: r.statusCode ?? 0, headers: r.headers })
@@ -141,7 +161,6 @@ async function ask(url: URL, deadline: number, hops: number): Promise<Embed> {
         r.destroy()
       }
     )
-    req.on("timeout", () => req.destroy(new Error("timeout")))
     req.on("error", reject)
     req.end()
   })
@@ -151,8 +170,10 @@ async function ask(url: URL, deadline: number, hops: number): Promise<Embed> {
     if (hops <= 0 || typeof location !== "string") return "unknown"
     if (!URL.canParse(location, url)) return "unknown"
     const next = askable(new URL(location, url).href)
-    return next ? ask(next, deadline, hops - 1) : "unknown"
+    return next ? ask(next, signal, hops - 1) : "unknown"
   }
+  // Only a real page speaks for the site: an error page may refuse for itself.
+  if (res.status < 200 || res.status >= 300) return "unknown"
   return framable(res.headers) ? "allowed" : "refused"
 }
 
@@ -183,13 +204,21 @@ export function framable(
 function allows(sources: string[]): boolean {
   return sources.some((raw) => {
     const s = raw.toLowerCase().replace(/\/$/, "")
-    if (s === "*" || s === "https:") return true
+    if (s === "*" || s === "https:" || s === "http:") return true
     if (s.startsWith("'")) return false
     const m = /^(?:(https?):\/\/)?(\*\.)?([^/:]+)(?::(\d+|\*))?$/.exec(s)
     if (!m) return false
     const [, scheme, wild, host, port] = m
-    if (scheme && scheme !== "https") return false
-    if (port && port !== "*" && port !== "443") return false
+    // CSP3: an http source also matches the https origin of the same host.
+    if (scheme && scheme !== "https" && scheme !== "http") return false
+    const want = EMBEDDER.port || "443"
+    if (
+      port &&
+      port !== "*" &&
+      port !== want &&
+      !(scheme === "http" && port === "80" && want === "443")
+    )
+      return false
     const own = EMBEDDER.hostname
     return wild ? own.endsWith(`.${host}`) : own === host
   })
@@ -210,15 +239,17 @@ function frames(blocks: unknown): string[] {
       b.type === "frame" &&
       typeof b.src === "string" &&
       b.src.startsWith("https://") &&
-      b.embed !== false
+      b.embed === undefined
     )
       out.add(b.src)
-  return [...out].slice(0, 20)
+  return [...out]
 }
 
 /** Ask every site a page frames (at most 20, in parallel); the answers are kept. */
-export async function askFrames(blocks: unknown) {
-  await Promise.all(frames(blocks).map((src) => checkEmbed(src)))
+export async function askFrames(blocks: unknown): Promise<number> {
+  const unasked = frames(blocks).filter((src) => knownEmbed(src) === undefined)
+  await Promise.all(unasked.slice(0, FRAMES_MAX).map((src) => checkEmbed(src)))
+  return Math.max(0, unasked.length - FRAMES_MAX)
 }
 
 /**
@@ -238,7 +269,7 @@ export function markRefused(value: unknown): {
       isObj(b) &&
       b.type === "frame" &&
       typeof b.src === "string" &&
-      b.embed !== false &&
+      b.embed === undefined &&
       knownEmbed(b.src) === "refused"
     ) {
       refused.push(b.src)

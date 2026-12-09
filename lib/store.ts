@@ -104,12 +104,14 @@ export function writeSource(id: string, kind: SourceName, body: Buffer) {
  */
 export function updateSource<T>(
   id: string,
-  change: () => Promise<{ kind: SourceName; body: Buffer; result: T }>
-): Promise<T> {
+  change: () => Promise<{ kind: SourceName; body: Buffer; result: T } | null>
+): Promise<T | null> {
   return queued(id, async () => {
-    const { kind, body, result } = await change()
-    await replaceSource(id, kind, body)
-    return result
+    // null: nothing to change, nothing is written.
+    const next = await change()
+    if (!next) return null
+    await replaceSource(id, next.kind, next.body)
+    return next.result
   })
 }
 

@@ -17,6 +17,12 @@ describe("isPublic", () => {
       "fe80::1",
       "::ffff:127.0.0.1",
       "::ffff:7f00:1",
+      "64:ff9b:1::1",
+      "64:ff9b::7f00:1",
+      "2002:7f00:1::",
+      "2001::1",
+      "2001:db8::1",
+      "::7f00:1",
       "not an address",
     ])
       expect(isPublic(a)).toBe(false)
@@ -40,6 +46,8 @@ describe("askable", () => {
       "https://example.com:8443/",
       "https://u:p@example.com/",
       "https://dev.zyx.tw/x",
+      "https://dev.zyx.tw./x",
+      "https://example.com/" + "a".repeat(3000),
       "file:///etc/passwd",
       "not a url",
     ])
@@ -83,7 +91,7 @@ describe("framable", () => {
       framable({
         "content-security-policy": "frame-ancestors http://dev.zyx.tw",
       })
-    ).toBe(false)
+    ).toBe(true)
     expect(
       framable({ "content-security-policy": "frame-ancestors https:" })
     ).toBe(true)
@@ -121,4 +129,12 @@ describe("markRefused", () => {
     }
     expect(markRefused(tree)).toEqual({ value: tree, refused: [] })
   })
+})
+
+test("markRefused keeps a frame the writer marked embed: true", () => {
+  const tree = {
+    v: 1,
+    blocks: [{ type: "frame", src: "https://x.example/", embed: true }],
+  }
+  expect(markRefused(tree).refused).toEqual([])
 })
