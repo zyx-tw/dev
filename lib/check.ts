@@ -56,6 +56,13 @@ export function problems(
       out.push(`${at}: unknown type. It shows as its JSON.`)
     else if (!complete(block))
       out.push(`${at}: ${NEEDS[block.type]} It shows as its JSON.`)
+    if (block.type === "text" && typeof block.md === "string") {
+      const image = markdownImage(block.md)
+      if (image !== null)
+        out.push(
+          `${at}: the Markdown image ${image} does not load; it shows as its alt text. Put pictures in an images block.`
+        )
+    }
     for (const src of pictures(block)) {
       if (src.startsWith("https://dev.zyx.tw/")) continue
       if (!PICTURE.test(src))
@@ -216,4 +223,14 @@ export function htmlProblems(name: string, html: string): string[] {
       `${name} sets its own colors or sizes (${[...new Set(literals)].slice(0, 3).join(", ")}): use the kit's utilities (bg-muted, text-caption) instead.`
     )
   return out
+}
+
+/**
+ * The first Markdown image in a text block outside code, or null. Text blocks
+ * never load pictures: an image there draws as its alt text or a link.
+ */
+export function markdownImage(md: string): string | null {
+  const prose = md.replace(/```[\s\S]*?```/g, "").replace(/`[^`\n]*`/g, "")
+  const match = /!\[[^\]]*\]\(\s*<?([^)\s>]+)/.exec(prose)
+  return match ? match[1] : null
 }
