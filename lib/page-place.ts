@@ -22,6 +22,7 @@ export const BLOCK_ID = /^[a-z0-9-]{1,64}$/
 /** Fixed canvas widths of the blocks that have no width of their own, in px. */
 const WIDTHS: Record<string, number> = {
   images: 640,
+  video: 640,
   diagram: 640,
   frame: 800,
 }

@@ -5,6 +5,7 @@ import { place } from "@/lib/page-place"
 const TYPES = [
   "text",
   "images",
+  "video",
   "table",
   "card",
   "stats",
@@ -19,6 +20,7 @@ const PAGE_HTML = /^[a-z0-9-]+\.html$/
 /** An https URL, or a path on this site ("/\\host" is another site). */
 const SAFE_TARGET = /^(https:\/\/[^\s\\]+|\/(?![/\\])[^\s\\]*)$/
 const PICTURE = /^[a-z0-9-]+\.(png|jpg|jpeg|webp|gif|svg)$/
+const VIDEO = /^[a-z0-9-]+\.(mp4|webm)$/
 
 /**
  * What the writer should fix in a page, beyond the front matter errors the
@@ -72,6 +74,15 @@ export function problems(
       else if (!has.has(src))
         out.push(`${at}: picture ${src} is not stored with the page: put it.`)
     }
+    if (block.type === "video" && typeof block.src === "string") {
+      const src = block.src
+      if (!src.startsWith("https://dev.zyx.tw/") && !VIDEO.test(src))
+        out.push(
+          `${at}: video ${src} is neither an MP4 or WebM stored with the page nor an https://dev.zyx.tw/ URL. It does not play.`
+        )
+      else if (VIDEO.test(src) && !has.has(src))
+        out.push(`${at}: video ${src} is not stored with the page: put it.`)
+    }
     if (
       block.type === "frame" &&
       typeof block.src === "string" &&
@@ -106,6 +117,7 @@ export function problems(
 const NEEDS: Record<string, string> = {
   text: "md must be a string.",
   images: "items must be objects, each with a string src.",
+  video: "src must be a string.",
   table:
     "columns must be strings, at least 1, and rows lists of strings or numbers.",
   card: "title must be a string.",
@@ -136,6 +148,8 @@ function complete(block: Block): boolean {
       return isString(block.md)
     case "images":
       return objects(block.items, (item) => isString(item.src))
+    case "video":
+      return isString(block.src)
     case "table":
       return (
         Array.isArray(block.columns) &&
@@ -186,6 +200,8 @@ function complete(block: Block): boolean {
 function pictures(block: Block): string[] {
   const out: string[] = []
   if (typeof block.image === "string") out.push(block.image)
+  if (block.type === "video" && typeof block.poster === "string")
+    out.push(block.poster)
   if (Array.isArray(block.items))
     for (const item of block.items)
       if (item && typeof item === "object" && typeof item.src === "string")

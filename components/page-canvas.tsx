@@ -706,6 +706,7 @@ function Canvas({
                 <PageBlock
                   block={b.block as Block}
                   resolve={links.resolve}
+                  resolveVideo={links.resolveVideo}
                   resolveFrame={links.resolveFrame}
                   resolveHref={links.resolveHref}
                   sortable={sortable}
@@ -888,6 +889,7 @@ function BlockList({
               <PageBlock
                 block={b.block as Block}
                 resolve={links.resolve}
+                resolveVideo={links.resolveVideo}
                 resolveFrame={links.resolveFrame}
                 resolveHref={links.resolveHref}
                 sortable={sortable}
@@ -933,7 +935,9 @@ export function BlockReader({
   const index = placed.blocks.indexOf(b)
   const prev = placed.blocks[index - 1]
   const next = placed.blocks[index + 1]
-  const wide = ["frame", "diagram", "table", "images"].includes(b.block.type)
+  const wide = ["frame", "diagram", "table", "images", "video"].includes(
+    b.block.type
+  )
   return (
     <article data-slot="page-reader" className="flex flex-col gap-10">
       <div className={cn(wide && "max-sm:-mx-(--gutter)")}>
@@ -947,6 +951,7 @@ export function BlockReader({
           <PageBlock
             block={b.block as Block}
             resolve={links.resolve}
+            resolveVideo={links.resolveVideo}
             resolveFrame={links.resolveFrame}
             resolveHref={links.resolveHref}
             sortable={page.layout === "table"}

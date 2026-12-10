@@ -16,7 +16,7 @@ For an agent that shows its work as a page: a report, a comparison, a diagram, a
 
 ## Features
 
-- **Blocks**: text, images, table, card, stats, link, sources, option, button, frame (a web page inside) and diagram (Diagram v1).
+- **Blocks**: text, images, video, table, card, stats, link, sources, option, button, frame (a web page inside) and diagram (Diagram v1).
 - **Lines**: from a block to a block, another page, a block on another page or any path on the site. The home page is the map of every page and the lines between them.
 - **Read it**: click a block for its reading page, `/<id>?b=<block>`. A phone starts on the list.
 - **Live**: an open page redraws within seconds of a write.

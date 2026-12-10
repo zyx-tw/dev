@@ -55,6 +55,15 @@ export const devPictures: ResolvePicture = (src) =>
   src.startsWith("https://dev.zyx.tw/") ? src : null
 
 /**
+ * Turns a video's `src` into a URL, or null to draw its alt text instead.
+ * The default takes only https://dev.zyx.tw/ URLs, the rule for chat replies.
+ */
+export type ResolveVideo = (src: string) => string | null
+
+export const devVideos: ResolveVideo = (src) =>
+  src.startsWith("https://dev.zyx.tw/") ? src : null
+
+/**
  * Where a `frame` points and how it runs. `sandbox` null runs the page with
  * its own origin rules; a string is the iframe's sandbox. Null draws the
  * link card. The default embeds https pages only, sandboxed.
@@ -80,6 +89,7 @@ export const httpsHrefs: ResolveHref = (href) =>
 /** How the app resolves a page's addresses. Every field has a safe default. */
 export type Resolvers = {
   resolve?: ResolvePicture
+  resolveVideo?: ResolveVideo
   resolveFrame?: ResolveFrame
   resolveHref?: ResolveHref
 }
@@ -118,6 +128,7 @@ export function PageBlocks({
   blocks,
   layout = "article",
   resolve = devPictures,
+  resolveVideo,
   resolveFrame,
   resolveHref,
   className,
@@ -147,6 +158,7 @@ export function PageBlocks({
             key={i}
             block={group}
             resolve={resolve}
+            resolveVideo={resolveVideo}
             resolveFrame={resolveFrame}
             resolveHref={resolveHref}
             sortable={layout === "table"}
@@ -165,6 +177,7 @@ export function PageBlocks({
 export function PageBlock({
   block,
   resolve = devPictures,
+  resolveVideo = devVideos,
   resolveFrame = httpsFrames,
   resolveHref = httpsHrefs,
   sortable = false,
@@ -183,6 +196,15 @@ export function PageBlock({
       return <Markdown md={str(block.md)} />
     case "images":
       return <Images items={list(block.items)} resolve={resolve} />
+    case "video":
+      return (
+        <VideoBlock
+          block={block}
+          resolve={resolve}
+          resolveVideo={resolveVideo}
+          live={live}
+        />
+      )
     case "table":
       return <DataTable block={block} sortable={sortable} />
     case "card":
@@ -279,6 +301,7 @@ function drawable(block: Block): boolean {
         /^(https:\/\/[^\s\\]+|\/(?![/\\])[^\s\\]*)$/.test(block.href as string)
       )
     case "frame":
+    case "video":
       return isString(block.src)
     case "diagram":
       return isObject(block.spec)
@@ -317,7 +340,7 @@ function Markdown({ md }: { md: string }) {
     <div
       data-slot="page-text"
       // Prose stops at a readable measure; a table or code may go wider.
-      className="flex flex-col gap-4 text-body [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6 [&>:is(p,ul,ol,h2,h3,blockquote)]:max-w-2xl"
+      className="flex flex-col gap-4 text-body [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6 [&>:is(p,ul,ol,h2,h3,blockquote)]:max-w-measure"
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
@@ -529,6 +552,114 @@ function Images({
         </figure>
       ))}
     </div>
+  )
+}
+
+/**
+ * One video, whole, in its own proportion under the pictures' height cap
+ * (SPEC, Videos), played in place with the browser's controls. A still
+ * preview (`live` false) draws its first frame or poster and takes no input.
+ */
+function VideoBlock({
+  block,
+  resolve,
+  resolveVideo,
+  live,
+}: {
+  block: Block
+  resolve: ResolvePicture
+  resolveVideo: ResolveVideo
+  live: boolean
+}) {
+  const [loaded, setLoaded] = React.useState<Size | undefined>()
+  const url = resolveVideo(str(block.src))
+  const alt = opt(block.alt)
+  const caption = opt(block.caption)
+  const poster = opt(block.poster) ? resolve(str(block.poster)) : null
+  if (!url)
+    return (
+      <PictureAlt alt={alt} className="aspect-video w-full rounded-control" />
+    )
+  const known = loaded ?? sizeOf(block)
+  const tall = known && known.height > TALLEST * known.width
+  return (
+    <figure data-slot="page-video" className="flex min-w-0 flex-col gap-2">
+      <video
+        // Without a poster, a time past 0 makes iOS Safari draw the first frame.
+        src={poster ? url : `${url}#t=0.001`}
+        poster={poster ?? undefined}
+        controls={live}
+        playsInline
+        preload="metadata"
+        aria-label={alt}
+        onLoadedMetadata={(event) => {
+          const video = event.currentTarget
+          if (video.videoWidth > 0)
+            setLoaded({ width: video.videoWidth, height: video.videoHeight })
+        }}
+        style={{
+          aspectRatio: known ? `${known.width} / ${known.height}` : "16 / 9",
+          ...(tall
+            ? { width: `${((TALLEST * known.width) / known.height) * 100}%` }
+            : {}),
+        }}
+        className={cn(
+          "h-auto max-w-full rounded-control bg-muted",
+          !tall && "w-full",
+          !live && "pointer-events-none"
+        )}
+      />
+      {(caption || live) && (
+        <figcaption className="flex items-start gap-2 text-caption text-muted-foreground">
+          <span className="min-w-0 flex-1">{caption}</span>
+          {live && <SaveVideo url={url} />}
+        </figcaption>
+      )}
+    </figure>
+  )
+}
+
+/**
+ * Saves a video: the share sheet with the file where the browser can (an
+ * iPhone offers Save Video there), else the file itself in a new tab. The
+ * first tap fetches the file; a browser that wants a fresh tap to share
+ * gets one, on the same button.
+ */
+function SaveVideo({ url }: { url: string }) {
+  const [file, setFile] = React.useState<globalThis.File | null>(null)
+  const [busy, setBusy] = React.useState(false)
+  const name = new URL(url, "https://dev.zyx.tw").pathname.split("/").pop()
+  const open = () => window.open(url, "_blank", "noopener")
+  const share = async (ready: globalThis.File) => {
+    try {
+      await navigator.share({ files: [ready] })
+      setFile(null)
+    } catch (error) {
+      // A browser that took too long to say yes wants the tap again.
+      if ((error as Error).name === "NotAllowedError") setFile(ready)
+    }
+  }
+  const save = async () => {
+    if (file) return share(file)
+    if (typeof navigator.canShare !== "function") return open()
+    setBusy(true)
+    try {
+      const blob = await (await fetch(url)).blob()
+      const ready = new globalThis.File([blob], name || "video.mp4", {
+        type: blob.type || "video/mp4",
+      })
+      if (!navigator.canShare({ files: [ready] })) return open()
+      await share(ready)
+    } catch {
+      open()
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Button variant="ghost" disabled={busy} onClick={save}>
+      {busy ? "Preparing" : file ? "Save video" : "Save"}
+    </Button>
   )
 }
 

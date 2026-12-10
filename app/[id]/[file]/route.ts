@@ -74,6 +74,10 @@ export async function GET(
       "content-type": type,
       "accept-ranges": "bytes",
       "x-content-type-options": "nosniff",
+      // A video opens in place and saves under its own name (SPEC, Videos).
+      ...(type.startsWith("video/")
+        ? { "content-disposition": `inline; filename="${file}"` }
+        : {}),
       // SVG and HTML can run script: both get an opaque origin.
       ...(type.startsWith("text/html") || type.startsWith("image/svg")
         ? { "content-security-policy": `sandbox ${SANDBOX}` }
