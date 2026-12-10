@@ -935,7 +935,7 @@ export function BlockReader({
   const index = placed.blocks.indexOf(b)
   const prev = placed.blocks[index - 1]
   const next = placed.blocks[index + 1]
-  const wide = ["frame", "diagram", "table", "images", "video"].includes(
+  const wide = ["frame", "diagram", "table", "images"].includes(
     b.block.type
   )
   return (
