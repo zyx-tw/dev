@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto"
-import { readFile, stat } from "node:fs/promises"
+import { open, readFile, stat } from "node:fs/promises"
 import { extname } from "node:path"
 
 import { SANDBOX } from "@/lib/frame"
 import { toMarkdown } from "@/lib/page/tree"
 import { readStored, storedFile } from "@/lib/pages"
+import { parseRange } from "@/lib/range"
 
 export const dynamic = "force-dynamic"
 
@@ -61,19 +62,43 @@ export async function GET(
     const cached = { etag, "cache-control": "no-cache" }
     if (request.headers.get("if-none-match") === etag)
       return new Response(null, { status: 304, headers: cached })
-    const body = await readFile(path)
     const type = TYPES[extname(file)]
-    return new Response(body, {
-      headers: {
-        ...cached,
-        "content-type": type,
-        "x-content-type-options": "nosniff",
-        // SVG and HTML can run script: both get an opaque origin.
-        ...(type.startsWith("text/html") || type.startsWith("image/svg")
-          ? { "content-security-policy": `sandbox ${SANDBOX}` }
-          : {}),
-      },
-    })
+    const base = {
+      ...cached,
+      "content-type": type,
+      "accept-ranges": "bytes",
+      "x-content-type-options": "nosniff",
+      // SVG and HTML can run script: both get an opaque origin.
+      ...(type.startsWith("text/html") || type.startsWith("image/svg")
+        ? { "content-security-policy": `sandbox ${SANDBOX}` }
+        : {}),
+    }
+    // Safari plays a video only when ranges come back as 206.
+    const range = parseRange(request.headers.get("range"), info.size)
+    if (range === "unsatisfiable")
+      return new Response(null, {
+        status: 416,
+        headers: { "content-range": `bytes */${info.size}` },
+      })
+    if (range) {
+      const length = range.end - range.start + 1
+      const chunk = Buffer.alloc(length)
+      const handle = await open(path, "r")
+      try {
+        await handle.read(chunk, 0, length, range.start)
+      } finally {
+        await handle.close()
+      }
+      return new Response(chunk, {
+        status: 206,
+        headers: {
+          ...base,
+          "content-range": `bytes ${range.start}-${range.end}/${info.size}`,
+        },
+      })
+    }
+    const body = await readFile(path)
+    return new Response(body, { headers: base })
   } catch {
     return notFound()
   }
