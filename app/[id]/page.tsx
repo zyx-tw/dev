@@ -7,7 +7,8 @@ import { PageScreen } from "@/components/page-screen"
 import { SANDBOX } from "@/lib/frame"
 import type { Tree } from "@/lib/page/tree"
 import { target } from "@/lib/page-place"
-import { readStored } from "@/lib/pages"
+import { readStored, storedFile } from "@/lib/pages"
+import { withPictureSizes } from "@/lib/picture-size"
 
 export const dynamic = "force-dynamic"
 
@@ -46,7 +47,7 @@ export default async function Page({ params, searchParams }: Props) {
       // A new page starts fresh: its own live copy and view.
       key={`${id}?${typeof b === "string" ? b : ""}`}
       id={id}
-      initial={page}
+      initial={await withPictureSizes(id, page, storedFile)}
       titles={await linkedTitles(page)}
       block={typeof b === "string" ? b : undefined}
     />

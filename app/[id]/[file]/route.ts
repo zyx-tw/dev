@@ -5,6 +5,7 @@ import { extname } from "node:path"
 import { SANDBOX } from "@/lib/frame"
 import { toMarkdown } from "@/lib/page/tree"
 import { readStored, storedFile } from "@/lib/pages"
+import { withPictureSizes } from "@/lib/picture-size"
 import { parseRange } from "@/lib/range"
 
 export const dynamic = "force-dynamic"
@@ -38,12 +39,17 @@ export async function GET(
     if (!stored) return notFound()
     // Open pages ask every few seconds whether the page changed; the answer
     // is a 304 until a write replaces the source.
-    const hash = createHash("sha256").update(stored.source).digest("base64url")
+    // The tree carries each picture's size, so replacing a picture changes it too.
+    const page = await withPictureSizes(id, stored.page, storedFile)
+    const hash = createHash("sha256")
+      .update(stored.source)
+      .update(JSON.stringify(page.blocks))
+      .digest("base64url")
     const etag = `"${stored.kind}-${hash.slice(0, 22)}"`
     const headers = { ...cors, etag, "cache-control": "no-cache" }
     if (request.headers.get("if-none-match") === etag)
       return new Response(null, { status: 304, headers })
-    if (file === "page.json") return Response.json(stored.page, { headers })
+    if (file === "page.json") return Response.json(page, { headers })
     // A page written as JSON reads as Markdown with kilo blocks.
     return new Response(
       stored.kind === "page.md" ? stored.source : toMarkdown(stored.page),

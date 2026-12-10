@@ -397,18 +397,7 @@ function Picture({
   className?: string
 }) {
   const url = typeof src === "string" ? resolve(src) : null
-  if (!url) {
-    return alt ? (
-      <span
-        className={cn(
-          "grid place-items-center bg-muted p-2 text-caption text-muted-foreground",
-          className
-        )}
-      >
-        {alt}
-      </span>
-    ) : null
-  }
+  if (!url) return <PictureAlt alt={alt} className={className} />
   // A page's own files and dev.zyx.tw are not known to an image optimizer.
   return (
     // eslint-disable-next-line @next/next/no-img-element
@@ -417,6 +406,94 @@ function Picture({
       alt={alt ?? ""}
       loading="lazy"
       className={cn("bg-muted object-cover", className)}
+    />
+  )
+}
+
+function PictureAlt({ alt, className }: { alt?: string; className?: string }) {
+  return alt ? (
+    <span
+      className={cn(
+        "grid place-items-center bg-muted p-2 text-caption text-muted-foreground",
+        className
+      )}
+    >
+      {alt}
+    </span>
+  ) : null
+}
+
+/** A picture taller than this many times its width is scaled down to it. */
+const TALLEST = 3
+
+type Size = { width: number; height: number }
+
+function sizeOf(item: Record<string, unknown>): Size | undefined {
+  const { width, height } = item
+  return typeof width === "number" &&
+    typeof height === "number" &&
+    width > 0 &&
+    height > 0
+    ? { width, height }
+    : undefined
+}
+
+/**
+ * A picture whole, as wide as its place, as tall as its own proportion (SPEC,
+ * Pictures). A known size reserves its space before it loads; an unknown one
+ * holds 4:3 until it loads, then settles once.
+ */
+function WholePicture({
+  src,
+  alt,
+  size,
+  resolve,
+}: {
+  src: unknown
+  alt?: string
+  size?: Size
+  resolve: ResolvePicture
+}) {
+  const [loaded, setLoaded] = React.useState<Size | undefined>()
+  const ref = React.useRef<HTMLImageElement>(null)
+  const url = typeof src === "string" ? resolve(src) : null
+  const settle = React.useCallback(() => {
+    const img = ref.current
+    if (img && img.naturalWidth > 0)
+      setLoaded({ width: img.naturalWidth, height: img.naturalHeight })
+  }, [])
+  // A picture that loaded before hydration fired its load event unheard.
+  React.useEffect(() => {
+    if (ref.current?.complete) settle()
+  }, [settle, url])
+  if (!url)
+    return (
+      <PictureAlt alt={alt} className="aspect-4/3 w-full rounded-control" />
+    )
+  // What loaded is the truth; the tree's size only reserves the space first.
+  const known = loaded ?? size
+  const tall = known && known.height > TALLEST * known.width
+  return (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img
+      ref={ref}
+      src={url}
+      alt={alt ?? ""}
+      loading="lazy"
+      width={known?.width}
+      height={known?.height}
+      onLoad={settle}
+      style={
+        tall
+          ? { width: `${((TALLEST * known.width) / known.height) * 100}%` }
+          : undefined
+      }
+      className={cn(
+        "h-auto max-w-full rounded-control",
+        !tall && "w-full",
+        !known && "aspect-4/3",
+        !loaded && "bg-muted"
+      )}
     />
   )
 }
@@ -431,15 +508,18 @@ function Images({
   return (
     <div
       data-slot="page-images"
-      className={cn("grid gap-4", items.length > 1 && "sm:grid-cols-2")}
+      className={cn(
+        "grid items-start gap-4",
+        items.length > 1 && "sm:grid-cols-2"
+      )}
     >
       {items.slice(0, 4).map((item, i) => (
-        <figure key={i} className="flex flex-col gap-2">
-          <Picture
+        <figure key={i} className="flex min-w-0 flex-col gap-2">
+          <WholePicture
             src={item.src}
             alt={opt(item.alt)}
+            size={sizeOf(item)}
             resolve={resolve}
-            className="aspect-4/3 w-full rounded-control"
           />
           {opt(item.caption) && (
             <figcaption className="text-caption text-muted-foreground">
@@ -710,12 +790,7 @@ function Options({
             className="flex w-4/5 shrink-0 snap-start flex-col gap-3 sm:w-auto"
           >
             {option.image !== undefined && (
-              <Picture
-                src={option.image}
-                alt={name}
-                resolve={resolve}
-                className="aspect-4/3 w-full rounded-control"
-              />
+              <WholePicture src={option.image} alt={name} resolve={resolve} />
             )}
             <h3 className="flex items-center gap-2 font-medium">
               {name}
