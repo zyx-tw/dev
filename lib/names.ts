@@ -13,12 +13,15 @@ export const FILE =
 
 const PICTURE = /^[a-z0-9-]+\.(png|jpg|jpeg|webp|gif|svg)$/
 
-/** A picture on a page: a file stored with it, or a dev.zyx.tw URL. */
+/** A picture on a page: a file stored with it, a `/<page>/<file>` path, or a dev.zyx.tw URL. */
 export function pagePictures(id: string) {
   return (src: string) =>
     src.startsWith("https://dev.zyx.tw/")
       ? src
-      : PICTURE.test(src)
-        ? `/${id}/${src}`
-        : null
+      : // A path on this site, as a page's Markdown writes its pictures.
+        /^\/[a-z0-9-]+\/[a-z0-9-]+\.(png|jpg|jpeg|webp|gif|svg)$/.test(src)
+        ? src
+        : PICTURE.test(src)
+          ? `/${id}/${src}`
+          : null
 }

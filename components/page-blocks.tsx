@@ -180,7 +180,7 @@ export function PageBlock({
   if (!drawable(block)) return <Unknown block={block} />
   switch (block.type) {
     case "text":
-      return <Markdown md={str(block.md)} />
+      return <Markdown md={str(block.md)} resolve={resolve} />
     case "images":
       return <Images items={list(block.items)} resolve={resolve} />
     case "table":
@@ -305,7 +305,7 @@ function https(value: unknown) {
   return url?.startsWith("https://") && URL.canParse(url) ? url : undefined
 }
 
-function Markdown({ md }: { md: string }) {
+function Markdown({ md, resolve }: { md: string; resolve: ResolvePicture }) {
   return (
     <div
       data-slot="page-text"
@@ -346,10 +346,19 @@ function Markdown({ md }: { md: string }) {
               {...props}
             />
           ),
-          // Pictures go in an `images` block, where the page allows their
-          // source. A Markdown image never loads: it is a link to open.
+          // A picture the page allows (its own files, dev.zyx.tw) is drawn
+          // whole, as wide as the text, as the app draws it. Any other
+          // source never loads: it is a link to open.
           img: ({ src, alt }) =>
-            typeof src === "string" && src.startsWith("https://") ? (
+            typeof src === "string" && resolve(src) ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={resolve(src) ?? undefined}
+                alt={alt ?? ""}
+                loading="lazy"
+                className="block h-auto w-full rounded-control bg-muted"
+              />
+            ) : typeof src === "string" && src.startsWith("https://") ? (
               <a
                 className="terminal-link underline"
                 href={src}
