@@ -582,6 +582,11 @@ function VideoBlock({
     )
   const known = loaded ?? sizeOf(block)
   const tall = known && known.height > TALLEST * known.width
+  // Its controls stay on screen: no taller than 70% of the window, and
+  // narrower instead of cut (SPEC, Videos). The caption follows its width.
+  const width = `min(${tall ? `${((TALLEST * known.width) / known.height) * 100}%` : "100%"}, ${
+    known ? `calc(70svh * ${known.width / known.height})` : "100%"
+  })`
   return (
     <figure data-slot="page-video" className="flex min-w-0 flex-col gap-2">
       <video
@@ -599,18 +604,18 @@ function VideoBlock({
         }}
         style={{
           aspectRatio: known ? `${known.width} / ${known.height}` : "16 / 9",
-          ...(tall
-            ? { width: `${((TALLEST * known.width) / known.height) * 100}%` }
-            : {}),
+          width,
         }}
         className={cn(
           "h-auto max-w-full rounded-control bg-muted",
-          !tall && "w-full",
           !live && "pointer-events-none"
         )}
       />
       {(caption || live) && (
-        <figcaption className="flex items-start gap-2 text-caption text-muted-foreground">
+        <figcaption
+          style={{ width }}
+          className="flex max-w-full items-start gap-2 text-caption text-muted-foreground"
+        >
           <span className="min-w-0 flex-1">{caption}</span>
           {live && <SaveVideo url={url} />}
         </figcaption>
