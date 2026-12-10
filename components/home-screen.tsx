@@ -35,6 +35,7 @@ export function HomeScreen({ map }: { map: Tree }) {
       page={map}
       links={links}
       storageKey="page-canvas:/"
+      open="fit"
     />
   )
 }

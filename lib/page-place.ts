@@ -14,18 +14,28 @@ export type CanvasPage = {
   blocks: Block[]
   layout?: string
   edges?: unknown
+  entry?: unknown
 }
 
 export const BLOCK_ID = /^[a-z0-9-]{1,64}$/
 
-/** Default canvas widths by block type, in px. */
+/** Fixed canvas widths of the blocks that have no width of their own, in px. */
 const WIDTHS: Record<string, number> = {
-  text: 480,
-  table: 640,
   images: 640,
   diagram: 640,
   frame: 800,
 }
+
+/**
+ * The other blocks are as wide as their content, between these bounds, in px.
+ * A text block stops at a readable measure; a table grows with its columns.
+ */
+const BOUNDS: Record<string, [number, number]> = {
+  text: [320, 720],
+  table: [320, 1600],
+  stats: [320, 720],
+}
+const OTHER: [number, number] = [240, 560]
 
 export type Target =
   /** A block on this page. */
@@ -40,8 +50,11 @@ export type Placed = {
   /** Its place in the list, from 0: the order on a phone and in reading. */
   index: number
   col: number
-  /** Its width on the canvas, in px. */
-  w: number
+  /** Its width on the canvas, in px: written, or fixed by its type. Without one it fits its content. */
+  w?: number
+  /** The narrowest and widest a block that fits its content may be, in px. */
+  min: number
+  max: number
   /** Its height on the canvas: a frame's (500 unless it says), a diagram's when it says. */
   h?: number
   title: string
@@ -60,6 +73,8 @@ export type PlacedEdge = {
 export type Placement = {
   blocks: Placed[]
   edges: PlacedEdge[]
+  /** The block the first view opens on: the page's entry, else the first block. */
+  entry?: string
   /** What the writer should fix. The page still draws. */
   problems: string[]
 }
@@ -137,11 +152,14 @@ export function place(page: CanvasPage): Placement {
         : block.type === "diagram"
           ? int(block.h, 120, 1200)
           : undefined
+    const [min, max] = BOUNDS[block.type] ?? OTHER
     return {
       id,
       index,
       col: 0,
-      w: int(block.w, 240, 1600) ?? WIDTHS[block.type] ?? 320,
+      w: int(block.w, 240, 1600) ?? WIDTHS[block.type],
+      min,
+      max,
       h,
       title: blockTitle(block),
       block,
@@ -224,5 +242,15 @@ export function place(page: CanvasPage): Placement {
     widest = Math.max(widest, b.col)
   }
 
-  return { blocks, edges, problems }
+  let entry = blocks[0]?.id
+  if (page.entry !== undefined) {
+    if (typeof page.entry === "string" && byId.has(page.entry))
+      entry = page.entry
+    else
+      problems.push(
+        `entry ${JSON.stringify(page.entry)} is not a block id on this page; the page opens on its first block.`
+      )
+  }
+
+  return { blocks, edges, ...(entry ? { entry } : {}), problems }
 }

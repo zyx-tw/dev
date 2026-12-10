@@ -137,12 +137,15 @@ export function CanvasScreen({
   page,
   links,
   storageKey,
+  open,
 }: {
   title: string
   trail: Crumb[]
   page: Tree
   links: CanvasLinks
   storageKey: string
+  /** The first view: the entry block, or the whole map. */
+  open?: "entry" | "fit"
 }) {
   const [chosen, setMode] = React.useState<"canvas" | "list" | undefined>()
   const wide = useWide()
@@ -186,6 +189,7 @@ export function CanvasScreen({
             page={page}
             links={links}
             mode="canvas"
+            open={open}
             storageKey={storageKey}
           />
         </div>
