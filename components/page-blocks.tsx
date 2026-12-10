@@ -658,7 +658,7 @@ function SaveVideo({ url }: { url: string }) {
   }
   return (
     <Button variant="ghost" disabled={busy} onClick={save}>
-      {busy ? "Preparing" : file ? "Save video" : "Save"}
+      {busy ? "Preparing…" : file ? "Save video" : "Save"}
     </Button>
   )
 }
