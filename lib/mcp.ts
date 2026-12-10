@@ -33,7 +33,10 @@ Every page is a canvas: blocks are cards on a dot grid, edges are lines between 
 Write a page as its tree, JSON:
 { "v": 1, "title": "Router plan", "blocks": [ { "id": "goal", "type": "text", "title": "Goal", "md": "..." }, ... ], "edges": [ { "from": "goal", "to": "cost", "label": "costs" } ] }
 - Every block may have id ([a-z0-9-]{1,64}; without one it is b<n>), title (its name on the card, in the list and on its reading page), col (its column, from 0), w (width in px, 240 to 1600) and h (height: frame and diagram only).
-- Do not write coordinates. A block without col goes one column right of the furthest earlier block with an edge to it, else column 0; a column runs top to bottom in list order. The list order is the reading order on a phone.
+- Do not write coordinates. A block without col goes one column right of the furthest earlier block with an edge to it, else column 0; a column runs top to bottom in list order, and a block an edge reaches from the left starts beside its source. The list order is the reading order on a phone.
+- Leave w out: a block is as wide as its content, and prose stops at a readable measure.
+- entry: the id of the block a reader starts on. The page opens centred on it at a size that reads (default: the first block). Put it first in the list too.
+- A report, an analysis or a plan takes one of 2 shapes. One document: a single text block with headings, its tables after it in the same column. Or a relation map: an entry block with the conclusion, edges to one block per topic, each topic with edges to its details; set entry. Never a column of many small blocks.
 - Blocks: text {md}, images {items: [{src, alt?, caption?}]}, table {columns, rows, caption?}, card {title, subtitle?, value?, image?, icon?, href?}, stats {items: [{label, value, icon?, level?, progress?}]}, link {url, title?, site?}, sources {items: [{label, url?}]}, option {name, image?, summary?, points?, pick?}, button {label, href}, frame {src, embed?}, diagram {spec}.
 - An edge goes from a block id to a block id on the page, another page (/wiselab-net), a block on another page (/wiselab-net#hex) or a path on dev.zyx.tw (/tui-ideas.html). label and dashed are optional.
 - A frame shows a web page inside the block: a file stored with the page (demo.html, put it first), a path on dev.zyx.tw or an https URL. A site that refuses to be framed gets "embed": false (a link card); write and edit report it.
@@ -210,6 +213,10 @@ export function makeServer() {
           .describe("Edges to remove, by from and to."),
         title: z.string().optional(),
         draft: z.boolean().optional(),
+        entry: z
+          .string()
+          .optional()
+          .describe("The block id the page opens on."),
       },
     },
     guard(
@@ -221,6 +228,7 @@ export function makeServer() {
         unlink?: { from: string; to: string }[]
         title?: string
         draft?: boolean
+        entry?: string
       }) => {
         const parsed = (await updateSource(args.id, async () => {
           const stored = await readStored(args.id)
@@ -435,6 +443,7 @@ function edited(
     unlink?: { from: string; to: string }[]
     title?: string
     draft?: boolean
+    entry?: string
   }
 ): Record<string, unknown> {
   // Name every block, so an edit can find blocks written without an id.
@@ -480,6 +489,7 @@ function edited(
   const out: Record<string, unknown> = { ...page, blocks, edges }
   if (edit.title !== undefined) out.title = edit.title
   if (edit.draft !== undefined) out.draft = edit.draft || undefined
+  if (edit.entry !== undefined) out.entry = edit.entry
   if (!edges.length) delete out.edges
   return out
 }

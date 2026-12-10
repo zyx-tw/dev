@@ -46,6 +46,9 @@ export function readTree(value: unknown): ParsedTree {
   }
   if (typeof obj.deck === "string") page.deck = obj.deck
   if (typeof obj.src === "string") page.src = obj.src
+  if (typeof obj.entry === "string") page.entry = obj.entry
+  else if (obj.entry !== undefined)
+    errors.push("entry must be a block id: the page opens on its first block.")
   if (obj.draft === true) page.draft = true
   else if (obj.draft !== undefined && obj.draft !== false)
     errors.push("draft must be true or false: the page is public as it is.")

@@ -305,24 +305,34 @@ function https(value: unknown) {
   return url?.startsWith("https://") && URL.canParse(url) ? url : undefined
 }
 
+/** react-markdown's props without its syntax node, which is no DOM attribute. */
+function bare<P extends { node?: unknown }>(props: P): Omit<P, "node"> {
+  const rest = { ...props }
+  delete rest.node
+  return rest
+}
+
 function Markdown({ md }: { md: string }) {
   return (
     <div
       data-slot="page-text"
-      className="flex flex-col gap-4 text-body [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6"
+      // Prose stops at a readable measure; a table or code may go wider.
+      className="flex flex-col gap-4 text-body [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_ul]:list-disc [&_ul]:pl-6 [&>:is(p,ul,ol,h2,h3,blockquote)]:max-w-2xl"
     >
       <ReactMarkdown
         remarkPlugins={[remarkGfm]}
         components={{
-          h1: (props) => <h2 className="mt-6 font-medium" {...props} />,
-          h2: (props) => <h2 className="mt-6 font-medium" {...props} />,
-          h3: (props) => <h3 className="mt-4 font-medium" {...props} />,
+          h1: (props) => <h2 className="mt-6 font-medium" {...bare(props)} />,
+          h2: (props) => <h2 className="mt-6 font-medium" {...bare(props)} />,
+          h3: (props) => <h3 className="mt-4 font-medium" {...bare(props)} />,
+          strong: (props) => <strong className="font-bold" {...bare(props)} />,
+          em: (props) => <em className="italic" {...bare(props)} />,
           a: (props) => (
             <a
               className="terminal-link underline"
               target="_blank"
               rel="noreferrer"
-              {...props}
+              {...bare(props)}
             />
           ),
           code: ({ className, ...props }) => (
@@ -331,19 +341,19 @@ function Markdown({ md }: { md: string }) {
                 "rounded-inner bg-muted px-1 text-caption",
                 className && "bg-transparent px-0"
               )}
-              {...props}
+              {...bare(props)}
             />
           ),
           pre: (props) => (
             <pre
               className="overflow-x-auto rounded-control bg-muted p-4 text-caption"
-              {...props}
+              {...bare(props)}
             />
           ),
           blockquote: (props) => (
             <blockquote
               className="border-l border-border pl-4 text-muted-foreground"
-              {...props}
+              {...bare(props)}
             />
           ),
           // Pictures go in an `images` block, where the page allows their
@@ -361,12 +371,12 @@ function Markdown({ md }: { md: string }) {
             ) : (
               <span>{alt}</span>
             ),
-          table: (props) => <Table {...props} />,
-          thead: (props) => <TableHeader {...props} />,
-          tbody: (props) => <TableBody {...props} />,
-          tr: (props) => <TableRow {...props} />,
-          th: (props) => <TableHead {...props} />,
-          td: (props) => <TableCell {...props} />,
+          table: (props) => <Table {...bare(props)} />,
+          thead: (props) => <TableHeader {...bare(props)} />,
+          tbody: (props) => <TableBody {...bare(props)} />,
+          tr: (props) => <TableRow {...bare(props)} />,
+          th: (props) => <TableHead {...bare(props)} />,
+          td: (props) => <TableCell {...bare(props)} />,
         }}
       >
         {md}
@@ -511,9 +521,16 @@ function DataTable({ block, sortable }: { block: Block; sortable: boolean }) {
                   typeof row[c] === "number" && "text-right tabular-nums"
                 )}
               >
-                {typeof row[c] === "number"
-                  ? row[c].toLocaleString("en-US")
-                  : (row[c] ?? "")}
+                {typeof row[c] === "number" ? (
+                  row[c].toLocaleString("en-US")
+                ) : String(row[c] ?? "").length > PROSE ? (
+                  // Prose wraps within a readable column; a short value stays on one line.
+                  <span className="block max-w-96 min-w-48 whitespace-normal">
+                    {row[c]}
+                  </span>
+                ) : (
+                  (row[c] ?? "")
+                )}
               </TableCell>
             ))}
           </TableRow>
@@ -522,6 +539,9 @@ function DataTable({ block, sortable }: { block: Block; sortable: boolean }) {
     </Table>
   )
 }
+
+/** A cell longer than this, in characters, is prose and wraps. */
+const PROSE = 16
 
 function Icon({ name, className }: { name: unknown; className?: string }) {
   const Glyph = typeof name === "string" ? ICONS[name] : undefined
@@ -584,26 +604,32 @@ function Stats({ items }: { items: Record<string, unknown>[] }) {
             ? Math.min(Math.max(item.progress, 0), 1)
             : undefined
         return (
+          // Label and value share a line when they fit; else the value
+          // moves under the label. Neither is squeezed to a sliver.
           <div
             key={i}
-            className="flex items-center gap-3 border-b border-border py-3 last:border-b-0"
+            className="flex flex-wrap items-center gap-x-6 gap-y-1 border-b border-border py-3 last:border-b-0"
           >
-            <Icon name={item.icon} className="text-muted-foreground" />
-            <dt className="flex-1">{str(item.label)}</dt>
-            {progress !== undefined && (
-              <Progress
-                value={progress * 100}
-                aria-label={str(item.label)}
-                className={cn("w-20", level && LEVEL_BAR[level])}
-              />
-            )}
-            {level && progress === undefined && (
-              <span
-                className={cn("size-2 rounded-full", LEVEL[level])}
-                aria-hidden
-              />
-            )}
-            <dd className="tabular-nums">{str(item.value)}</dd>
+            <dt className="flex flex-auto items-center gap-3">
+              <Icon name={item.icon} className="text-muted-foreground" />
+              {str(item.label)}
+            </dt>
+            <dd className="ml-auto flex items-center gap-3 tabular-nums">
+              {progress !== undefined && (
+                <Progress
+                  value={progress * 100}
+                  aria-label={str(item.label)}
+                  className={cn("w-20", level && LEVEL_BAR[level])}
+                />
+              )}
+              {level && progress === undefined && (
+                <span
+                  className={cn("size-2 rounded-full", LEVEL[level])}
+                  aria-hidden
+                />
+              )}
+              {str(item.value)}
+            </dd>
           </div>
         )
       })}

@@ -94,6 +94,7 @@ export function PageCanvas({
   page,
   links,
   mode,
+  open = "entry",
   storageKey,
   className,
 }: {
@@ -101,6 +102,11 @@ export function PageCanvas({
   links: CanvasLinks
   /** "canvas" or "list"; undefined follows the screen: a list below 640px. */
   mode?: "canvas" | "list"
+  /**
+   * The first view on a wide screen: "entry" opens on the page's entry block
+   * at a size that reads, "fit" shows the whole page (a map of pages).
+   */
+  open?: "entry" | "fit"
   /** Where the view is kept, so back returns to the same place. */
   storageKey?: string
   className?: string
@@ -115,6 +121,8 @@ export function PageCanvas({
       sortable={page.layout === "table"}
       blocks={placed.blocks}
       edges={placed.edges}
+      entry={placed.entry}
+      open={open}
       stubs={stubs}
       links={links}
       storageKey={storageKey}
@@ -124,6 +132,7 @@ export function PageCanvas({
     <BlockList
       sortable={page.layout === "table"}
       blocks={placed.blocks}
+      entry={placed.entry}
       edges={placed.edges}
       stubs={stubs}
       links={links}
@@ -160,33 +169,49 @@ function stubsOf(edges: PlacedEdge[], links: CanvasLinks): Stub[] {
   return [...out.values()]
 }
 
-/** Lays the measured blocks out: columns left to right, centered on the tallest. */
+type Size = { w: number; h: number }
+
+/**
+ * Lays the measured blocks out: columns left to right, each top to bottom.
+ * A block that an edge reaches from a column on its left starts no higher
+ * than that block, so a detail sits beside its topic.
+ */
 function arrange(
   blocks: Placed[],
+  edges: PlacedEdge[],
   stubs: Stub[],
-  heights: Map<string, number>
+  sizes: Map<string, Size>
 ): Map<string, Box> {
-  const cols = new Map<number, { id: string; w: number }[]>()
-  for (const b of blocks)
-    cols.set(b.col, [...(cols.get(b.col) ?? []), { id: b.id, w: b.w }])
+  const cols = new Map<number, string[]>()
+  for (const b of blocks) cols.set(b.col, [...(cols.get(b.col) ?? []), b.id])
   const last = cols.size ? Math.max(...cols.keys()) : -1
   if (stubs.length)
     cols.set(
       last + 1,
-      stubs.map((s) => ({ id: `stub:${s.key}`, w: STUB_W }))
+      stubs.map((s) => `stub:${s.key}`)
     )
+  const into = new Map<string, string[]>()
+  for (const e of edges) {
+    const to = e.to.kind === "block" ? e.to.id : `stub:${e.raw}`
+    into.set(to, [...(into.get(to) ?? []), e.from])
+  }
   const order = [...cols.keys()].sort((a, b) => a - b)
   const boxes = new Map<string, Box>()
   let x = 0
   for (const c of order) {
     const items = cols.get(c)!
-    const width = Math.max(...items.map((it) => it.w))
-    // Every column starts at the top, so reading starts in one line.
+    let width = 0
     let y = 0
-    for (const it of items) {
-      const h = heights.get(it.id) ?? 0
-      boxes.set(it.id, { x, y, w: it.w, h })
+    for (const id of items) {
+      const { w, h } = sizes.get(id) ?? { w: 0, h: 0 }
+      // Sources already placed are in columns to the left.
+      const from = (into.get(id) ?? [])
+        .map((s) => boxes.get(s)?.y)
+        .filter((v): v is number => v !== undefined)
+      if (from.length) y = Math.max(y, Math.min(...from))
+      boxes.set(id, { x, y, w, h })
       y += h + ROW_GAP
+      width = Math.max(width, w)
     }
     x += width + COL_GAP
   }
@@ -218,6 +243,8 @@ function Canvas({
   sortable,
   blocks,
   edges,
+  entry,
+  open,
   stubs,
   links,
   storageKey,
@@ -226,6 +253,8 @@ function Canvas({
   sortable: boolean
   blocks: Placed[]
   edges: PlacedEdge[]
+  entry?: string
+  open: "entry" | "fit"
   stubs: Stub[]
   links: CanvasLinks
   storageKey?: string
@@ -276,13 +305,28 @@ function Canvas({
     apply()
   }, [apply, bounds])
 
+  // On the entry block: centered across, at 1:1 unless it is wider than the
+  // screen (then as wide as the screen, down to what still reads); centered
+  // down when it fits, else its top under the top corners.
   const actual = React.useCallback(
     (focus?: string) => {
       const s = stage.current
       if (!s) return
-      const box = boxes?.get(focus ?? blocks[0]?.id ?? "")
-      if (box) view.current = { k: 1, x: 24 - box.x, y: TOP - box.y }
-      else {
+      const box = boxes?.get(focus ?? entry ?? blocks[0]?.id ?? "")
+      if (box) {
+        const W = s.clientWidth
+        const H = s.clientHeight
+        const k = Math.min(1, Math.max(LEGIBLE, (W - 2 * PAD) / box.w))
+        const x =
+          box.w * k <= W - 2 * PAD
+            ? W / 2 - (box.x + box.w / 2) * k
+            : PAD - box.x * k
+        const y =
+          box.h * k <= H - TOP - PAD
+            ? Math.max(TOP, (H - box.h * k) / 2) - box.y * k
+            : TOP - box.y * k
+        view.current = { k, x, y }
+      } else {
         const { x, y, k } = view.current
         const cx = s.clientWidth / 2
         const cy = s.clientHeight / 2
@@ -290,30 +334,8 @@ function Canvas({
       }
       apply()
     },
-    [apply, blocks, boxes]
+    [apply, blocks, boxes, entry]
   )
-
-  // The first view of a wide screen. A page with lines is a map: all of it.
-  // A page without is a document: all of it while text reads, else its full
-  // width from the top (a long column), else 1:1 on the first block.
-  const start = React.useCallback(() => {
-    const s = stage.current
-    if (!s) return
-    const b = bounds()
-    const W = s.clientWidth
-    const H = s.clientHeight
-    const whole = Math.min(1, (W - 2 * PAD) / b.w, (H - 2 * PAD) / b.h)
-    const across = Math.min(1, (W - 2 * PAD) / b.w)
-    if (edges.length > 0 || stubs.length > 0 || whole >= LEGIBLE) return fit()
-    // Too wide to read whole: start at 1:1 on the first block.
-    if (across < LEGIBLE) return actual()
-    view.current = {
-      k: across,
-      x: (W - b.w * across) / 2 - b.x * across,
-      y: TOP - b.y * across,
-    }
-    apply()
-  }, [apply, bounds, fit, actual, edges, stubs])
 
   const zoomAt = React.useCallback(
     (factor: number, cx: number, cy: number) => {
@@ -332,10 +354,11 @@ function Canvas({
   // Measure every block, then lay out; again whenever one changes size.
   React.useLayoutEffect(() => {
     const measure = () => {
-      const heights = new Map<string, number>()
-      for (const [id, node] of nodes.current) heights.set(id, node.offsetHeight)
+      const sizes = new Map<string, Size>()
+      for (const [id, node] of nodes.current)
+        sizes.set(id, { w: node.offsetWidth, h: node.offsetHeight })
       setBoxes((old) => {
-        const next = arrange(blocks, stubs, heights)
+        const next = arrange(blocks, edges, stubs, sizes)
         if (old && same(old, next)) return old
         return next
       })
@@ -344,13 +367,24 @@ function Canvas({
     const observer = new ResizeObserver(measure)
     for (const node of nodes.current.values()) observer.observe(node)
     return () => observer.disconnect()
-  }, [blocks, stubs])
+  }, [blocks, edges, stubs])
 
-  // The first view: where back left it, else the whole page; a phone starts
-  // at 1:1 on the first block. Not while hidden: nothing is measured then.
+  // Sizes change while the web font loads: the first view waits for it.
+  const [fonts, setFonts] = React.useState(false)
+  React.useEffect(() => {
+    let live = true
+    document.fonts.ready.then(() => live && setFonts(true))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  // The first view: where back left it, else the entry block (or the whole
+  // page when it is a map). Not while hidden: nothing is measured then.
   React.useEffect(() => {
     const s = stage.current
-    if (!boxes || placedOnce.current || !s || s.clientWidth === 0) return
+    if (!boxes || !fonts || placedOnce.current || !s || s.clientWidth === 0)
+      return
     placedOnce.current = true
     let saved: View | null = null
     if (storageKey)
@@ -360,9 +394,9 @@ function Canvas({
     if (saved && Number.isFinite(saved.k)) {
       view.current = saved
       apply()
-    } else if (s.clientWidth < 640) actual()
-    else start()
-  }, [boxes, storageKey, apply, start, actual])
+    } else if (open === "fit" && s.clientWidth >= 640) fit()
+    else actual()
+  }, [boxes, fonts, storageKey, apply, fit, actual, open])
 
   // Wheel: two fingers pan, pinch (ctrlKey) or Cmd with the wheel zooms.
   React.useEffect(() => {
@@ -655,7 +689,9 @@ function Canvas({
               aria-label={b.title || b.block.type}
               className="absolute flex cursor-pointer flex-col rounded-control border border-foreground/40 bg-background px-5 pt-6 pb-5 transition-colors duration-state hover:border-foreground"
               style={{
-                width: b.w,
+                // A block without a width is as wide as its content, within bounds.
+                width: b.w ?? "max-content",
+                ...(b.w ? {} : { minWidth: b.min, maxWidth: b.max }),
                 left: at?.x ?? 0,
                 top: at?.y ?? 0,
                 ...(b.h ? { height: b.h } : {}),
@@ -807,17 +843,25 @@ function Line({
 function BlockList({
   sortable,
   blocks,
+  entry,
   edges,
   stubs,
   links,
 }: {
   sortable: boolean
   blocks: Placed[]
+  entry?: string
   edges: PlacedEdge[]
   stubs: Stub[]
   links: CanvasLinks
 }) {
   const lines = useLines(edges, blocks, stubs, links)
+  // The list opens on the entry block when the page names a later one.
+  React.useEffect(() => {
+    if (!entry || entry === blocks[0]?.id || location.hash) return
+    const node = document.getElementById(entry)
+    if (node && node.offsetParent !== null) node.scrollIntoView()
+  }, [entry, blocks])
   return (
     <div data-slot="page-list" className="flex flex-col gap-14">
       {blocks.map((b) => {

@@ -20,13 +20,22 @@ export type Page = {
   title: string
   deck?: string
   src?: string
+  /** The block id the first view opens on; the first block when absent. */
+  entry?: string
   blocks: Block[]
 }
 
 /** Problems in a page's front matter, for the writer. The page is still made. */
 export type Parsed = { page: Page; errors: string[] }
 
-const FRONT_MATTER_KEYS = ["v", "layout", "title", "deck", "src"] as const
+const FRONT_MATTER_KEYS = [
+  "v",
+  "layout",
+  "title",
+  "deck",
+  "src",
+  "entry",
+] as const
 
 /** A page: front matter, then the body. */
 export function parsePage(source: string): Parsed {
@@ -76,6 +85,7 @@ export function parsePage(source: string): Parsed {
   const page: Page = { v: 1, layout, title: fields.title ?? "", blocks: [] }
   if (fields.deck !== undefined) page.deck = fields.deck
   if (fields.src !== undefined) page.src = fields.src
+  if (fields.entry !== undefined) page.entry = fields.entry
   page.blocks = blocks(body)
 
   if (layout === "deck" && !page.deck) errors.push("A deck page needs deck.")
