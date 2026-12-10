@@ -935,9 +935,7 @@ export function BlockReader({
   const index = placed.blocks.indexOf(b)
   const prev = placed.blocks[index - 1]
   const next = placed.blocks[index + 1]
-  const wide = ["frame", "diagram", "table", "images", "video"].includes(
-    b.block.type
-  )
+  const wide = ["frame", "diagram", "table", "images"].includes(b.block.type)
   return (
     <article data-slot="page-reader" className="flex flex-col gap-10">
       <div className={cn(wide && "max-sm:-mx-(--gutter)")}>
