@@ -22,3 +22,15 @@ export function pagePictures(id: string) {
         ? `/${id}/${src}`
         : null
 }
+
+const VIDEO = /^[a-z0-9-]+\.(mp4|webm)$/
+
+/** A video on a page: a file stored with it, or a dev.zyx.tw URL. */
+export function pageVideos(id: string) {
+  return (src: string) =>
+    src.startsWith("https://dev.zyx.tw/")
+      ? src
+      : VIDEO.test(src)
+        ? `/${id}/${src}`
+        : null
+}

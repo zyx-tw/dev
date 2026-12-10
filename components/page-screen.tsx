@@ -12,7 +12,7 @@ import {
 } from "@/components/page-canvas"
 import { SANDBOX } from "@/lib/frame"
 import { column, enterRow, page as pageSpace } from "@/lib/layout"
-import { pagePictures } from "@/lib/names"
+import { pagePictures, pageVideos } from "@/lib/names"
 import { asCanvas, type Tree } from "@/lib/page/tree"
 import { place } from "@/lib/page-place"
 import { cn } from "@/lib/utils"
@@ -44,6 +44,7 @@ export function PageScreen({
   const links = React.useMemo<CanvasLinks>(
     () => ({
       resolve: pagePictures(id),
+      resolveVideo: pageVideos(id),
       resolveFrame: (src) => {
         if (PAGE_HTML.test(src))
           return { url: `/${id}/${src}`, sandbox: SANDBOX }

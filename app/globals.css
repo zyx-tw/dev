@@ -16,6 +16,9 @@
     --text-body--line-height: 1.625rem;
     --text-caption: 0.875rem;
     --text-caption--line-height: 1.25rem;
+    /* The longest a line of running text gets (max-w-measure): 36 CJK or 72
+       Latin characters of Maple Mono, on any window width. */
+    --container-measure: 72ch;
     --font-sans: var(--font-maple-mono, Maple Mono NF CN), var(--font-maple-mono-cjk, Maple Mono NF CN), var(--font-noto-sans-tc), ui-monospace, monospace;
     --font-heading: var(--font-maple-mono, Maple Mono NF CN), var(--font-maple-mono-cjk, Maple Mono NF CN), var(--font-noto-sans-tc), ui-monospace, monospace;
     --font-mono: var(--font-maple-mono, Maple Mono NF CN), var(--font-maple-mono-cjk, Maple Mono NF CN), var(--font-noto-sans-tc), ui-monospace, monospace;

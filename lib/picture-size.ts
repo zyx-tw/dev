@@ -1,5 +1,7 @@
 import { open, stat } from "node:fs/promises"
 
+import { videoInfo } from "@/lib/video-size"
+
 export type Size = { width: number; height: number }
 
 /**
@@ -123,9 +125,47 @@ const SITE =
 
 type Where = (id: string, name: string) => Promise<string | null>
 
+const OWN_VIDEO = /^[a-z0-9-]+\.mp4$/
+const SITE_VIDEO =
+  /^https:\/\/dev\.zyx\.tw\/([a-z0-9-]{1,64})\/([a-z0-9-]+\.mp4)$/
+
+/** A `video` block with `width`, `height` and `duration` read from its MP4; what the writer gave stays. */
+async function withVideoSize<T extends { [field: string]: unknown }>(
+  id: string,
+  block: T,
+  where: Where
+): Promise<T> {
+  const { src, width, height, duration } = block
+  if (
+    typeof width === "number" &&
+    typeof height === "number" &&
+    typeof duration === "number"
+  )
+    return block
+  if (typeof src !== "string") return block
+  const site = SITE_VIDEO.exec(src)
+  const path = OWN_VIDEO.test(src)
+    ? await where(id, src)
+    : site
+      ? await where(site[1], site[2])
+      : null
+  const info = path ? await videoInfo(path) : null
+  if (!info) return block
+  const size =
+    typeof width === "number" && typeof height === "number"
+      ? {}
+      : { width: info.width, height: info.height }
+  const length =
+    typeof duration === "number" || info.duration === undefined
+      ? {}
+      : { duration: info.duration }
+  return { ...block, ...size, ...length }
+}
+
 /**
  * The tree with each `images` item's `width` and `height` (SPEC.md,
- * Pictures), read from the files stored with the page, so both renderers
+ * Pictures) and each `video`'s size and length (Videos), read from the
+ * files stored with the page, so both renderers
  * reserve a picture's space before it loads. A size the writer gave stays.
  * The stored page is not changed.
  */
@@ -134,6 +174,7 @@ export async function withPictureSizes<
 >(id: string, page: T, where: Where): Promise<T> {
   const blocks = await Promise.all(
     page.blocks.map(async (block) => {
+      if (block.type === "video") return withVideoSize(id, block, where)
       if (block.type !== "images" || !Array.isArray(block.items)) return block
       const items = await Promise.all(
         block.items.map(async (item: unknown) => {
