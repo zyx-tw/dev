@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.1](https://github.com/zyx-tw/dev/compare/v0.1.0...v0.1.1) (2026-12-11)
+
+
+### Bug fixes
+
+* **page:** take the video save and list label fixes from ui.zyx.tw ([#29](https://github.com/zyx-tw/dev/issues/29)) ([ea68442](https://github.com/zyx-tw/dev/commit/ea684426bcf56cdfd612169b3049e5dc849b7d4e))
+
 ## [0.1.0](https://github.com/zyx-tw/dev/compare/v0.0.1...v0.1.0) (2026-12-11)
 
 
