@@ -624,17 +624,29 @@ function VideoBlock({
   )
 }
 
+const noSubscribe = () => () => {}
+
 /**
  * Saves a video: the share sheet with the file where the browser can (an
- * iPhone offers Save Video there), else the file itself in a new tab. The
+ * iPhone offers Save Video there), else a link to the file itself. The
  * first tap fetches the file; a browser that wants a fresh tap to share
- * gets one, on the same button.
+ * gets one, on the same button. Nothing opens after an await: a popup
+ * blocker stops a window that a finished fetch opens, so the fallback is a
+ * link the next tap follows.
  */
 function SaveVideo({ url }: { url: string }) {
   const [file, setFile] = React.useState<globalThis.File | null>(null)
   const [busy, setBusy] = React.useState(false)
+  const [link, setLink] = React.useState(false)
+  const [failed, setFailed] = React.useState(false)
+  // A browser that cannot share files gets the link. The server and the first
+  // render assume it can, so both draw the same button.
+  const canShare = React.useSyncExternalStore(
+    noSubscribe,
+    () => typeof navigator.canShare === "function",
+    () => true
+  )
   const name = new URL(url, "https://dev.zyx.tw").pathname.split("/").pop()
-  const open = () => window.open(url, "_blank", "noopener")
   const share = async (ready: globalThis.File) => {
     try {
       await navigator.share({ files: [ready] })
@@ -646,24 +658,62 @@ function SaveVideo({ url }: { url: string }) {
   }
   const save = async () => {
     if (file) return share(file)
-    if (typeof navigator.canShare !== "function") return open()
     setBusy(true)
+    setFailed(false)
+    let response: Response
     try {
-      const blob = await (await fetch(url)).blob()
-      const ready = new globalThis.File([blob], name || "video.mp4", {
-        type: blob.type || "video/mp4",
-      })
-      if (!navigator.canShare({ files: [ready] })) return open()
-      await share(ready)
+      response = await fetch(url)
     } catch {
-      open()
+      // The browser could not fetch it (offline, or another origin): it may still open it.
+      setLink(true)
+      setBusy(false)
+      return
+    }
+    try {
+      const type = response.headers.get("content-type") ?? ""
+      // An error page is not a video: never hand it on as one.
+      if (!response.ok || !type.startsWith("video/")) {
+        setFailed(true)
+        return
+      }
+      const blob = await response.blob()
+      const ready = new globalThis.File([blob], name || "video.mp4", {
+        type: blob.type || type,
+      })
+      if (!navigator.canShare({ files: [ready] })) setLink(true)
+      else await share(ready)
+    } catch {
+      setFailed(true)
     } finally {
       setBusy(false)
     }
   }
+  if (link || !canShare)
+    return (
+      <Button
+        variant="ghost"
+        nativeButton={false}
+        render={
+          <a
+            href={url}
+            download={name || true}
+            target="_blank"
+            rel="noreferrer"
+          />
+        }
+      >
+        Open video
+      </Button>
+    )
   return (
     <Button variant="ghost" disabled={busy} onClick={save}>
-      {busy ? "Preparing…" : file ? "Save video" : "Save"}
+      {busy
+        ? "Preparing…"
+        : failed
+          ? "Couldn't load, try again"
+          : file
+            ? "Save video"
+            : "Save"}
     </Button>
   )
 }
