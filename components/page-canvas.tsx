@@ -818,6 +818,19 @@ function labelOf(b: Placed): string {
   return b.block.type === "card" ? "" : b.title
 }
 
+/**
+ * The link to a block's reading page in the list. A video in the list is a
+ * still preview, so one without a title still needs a way in: its caption,
+ * its alt text, or "Video".
+ */
+function listLabel(b: Placed): string {
+  const label = labelOf(b)
+  if (label || b.block.type !== "video") return label
+  const text = (value: unknown) =>
+    typeof value === "string" ? value.trim() : ""
+  return text(b.block.caption) || text(b.block.alt) || "Video"
+}
+
 function same(a: Map<string, Box>, b: Map<string, Box>) {
   if (a.size !== b.size) return false
   for (const [id, box] of a) {
@@ -918,10 +931,10 @@ function BlockList({
         const { out } = lines(b.id)
         return (
           <section key={b.id} id={b.id} className="flex flex-col gap-3">
-            {labelOf(b) && (
+            {listLabel(b) && (
               <h2 className="font-medium">
                 <a href={links.readHref(b.id)} className="hover:underline">
-                  {labelOf(b)}
+                  {listLabel(b)}
                 </a>
               </h2>
             )}
