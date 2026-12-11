@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.1.0](https://github.com/zyx-tw/dev/compare/v0.0.1...v0.1.0) (2026-12-11)
+
+
+### Features
+
+* **page:** video blocks, with size and length read from the MP4 ([#24](https://github.com/zyx-tw/dev/issues/24)) ([26ee79e](https://github.com/zyx-tw/dev/commit/26ee79e519afd7ebf7e69386eb0f295c290ca47c))
+
+
+### Bug fixes
+
+* **page:** a video is no taller than 70% of the window (ui[#40](https://github.com/zyx-tw/dev/issues/40)) ([#26](https://github.com/zyx-tw/dev/issues/26)) ([ea291ce](https://github.com/zyx-tw/dev/commit/ea291ce49dc0e0f702c6f6b527f4b1e3902266f7))
+* **page:** a video keeps the page's margins on a phone ([#27](https://github.com/zyx-tw/dev/issues/27)) ([10b124f](https://github.com/zyx-tw/dev/commit/10b124f2a43459c7fb1d8d1a2a8c1260c479c4a6))
+
+
+### Performance
+
+* **page:** pan and zoom restyle 2 elements, and veil the canvas under the trail ([#28](https://github.com/zyx-tw/dev/issues/28)) ([64672f8](https://github.com/zyx-tw/dev/commit/64672f86d16a427a1667f4926a2f384bc342ba43))
+
 ## [0.0.1](https://github.com/zyx-tw/dev/compare/v0.0.1...v0.0.1) (2026-12-10)
 
 
