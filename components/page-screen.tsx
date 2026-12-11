@@ -213,7 +213,9 @@ export function CanvasScreen({
           </div>
         </main>
       )}
-      <TopCorners trail={trail} nav={toggle} fade={mode === "list"} />
+      {/* The top edge veils what passes under the corners, on the canvas too:
+          blocks pan under the trail. */}
+      <TopCorners trail={trail} nav={toggle} fade />
     </>
   )
 }

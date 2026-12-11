@@ -266,19 +266,60 @@ function Canvas({
   const view = React.useRef<View>({ x: 0, y: 0, k: 1 })
   const placedOnce = React.useRef(false)
 
-  const apply = React.useCallback(() => {
+  const grid = React.useRef<HTMLDivElement>(null)
+  const frame = React.useRef(0)
+  const settle = React.useRef<ReturnType<typeof setTimeout>>(undefined)
+
+  // One write per frame, to two layers only: the world (a transform) and the
+  // dot grid beside it. Nothing is set on an element that holds the blocks,
+  // so a move restyles 2 elements, not every one in every block. While the
+  // view moves the world stays one layer the compositor moves and scales;
+  // once it rests it draws again sharp at the new zoom.
+  const draw = React.useCallback(() => {
+    frame.current = 0
     const w = world.current
     if (!w) return
     const { x, y, k } = view.current
     w.style.transform = `translate(${x}px, ${y}px) scale(${k})`
-    stage.current?.style.setProperty("--grid", `${24 * k}px`)
-    stage.current?.style.setProperty("--grid-x", `${x}px`)
-    stage.current?.style.setProperty("--grid-y", `${y}px`)
-    if (storageKey)
-      try {
-        sessionStorage.setItem(storageKey, JSON.stringify(view.current))
-      } catch {}
-  }, [storageKey])
+    const g = grid.current
+    if (g) {
+      const cell = 24 * k
+      g.style.backgroundSize = `${cell}px ${cell}px`
+      // The layer starts 48px out (-inset-12): shift it so a dot lands on
+      // the world's origin, by up to one cell (24px at 1:1, 48px at 2x).
+      const off = (v: number) => ((((v + 48) % cell) + cell) % cell) - cell
+      g.style.transform = `translate(${off(x)}px, ${off(y)}px)`
+    }
+  }, [])
+
+  const apply = React.useCallback(
+    (moving = true) => {
+      if (!frame.current) frame.current = requestAnimationFrame(draw)
+      const w = world.current
+      if (moving && w && w.style.willChange !== "transform")
+        w.style.willChange = "transform"
+      clearTimeout(settle.current)
+      settle.current = setTimeout(
+        () => {
+          if (world.current) world.current.style.willChange = ""
+          if (storageKey)
+            try {
+              sessionStorage.setItem(storageKey, JSON.stringify(view.current))
+            } catch {}
+        },
+        moving ? 150 : 0
+      )
+    },
+    [draw, storageKey]
+  )
+
+  React.useEffect(
+    () => () => {
+      cancelAnimationFrame(frame.current)
+      clearTimeout(settle.current)
+    },
+    []
+  )
 
   const bounds = React.useCallback(() => {
     if (!boxes || boxes.size === 0) return { x: 0, y: 0, w: 1, h: 1 }
@@ -302,7 +343,7 @@ function Canvas({
       x: (W - b.w * k) / 2 - b.x * k,
       y: (H - b.h * k) / 2 - b.y * k,
     }
-    apply()
+    apply(false)
   }, [apply, bounds])
 
   // On the entry block: centered across, at 1:1 unless it is wider than the
@@ -332,7 +373,7 @@ function Canvas({
         const cy = s.clientHeight / 2
         view.current = { k: 1, x: cx - (cx - x) / k, y: cy - (cy - y) / k }
       }
-      apply()
+      apply(false)
     },
     [apply, blocks, boxes, entry]
   )
@@ -393,7 +434,7 @@ function Canvas({
       } catch {}
     if (saved && Number.isFinite(saved.k)) {
       view.current = saved
-      apply()
+      apply(false)
     } else if (open === "fit" && s.clientWidth >= 640) fit()
     else actual()
   }, [boxes, fonts, storageKey, apply, fit, actual, open])
@@ -550,7 +591,8 @@ function Canvas({
     // A finger on a block moves the block's own content; a second finger
     // still pinches the canvas.
     if (g.held && pointers.current.size === 1) return
-    stage.current?.setAttribute("data-dragging", "")
+    if (!stage.current?.hasAttribute("data-dragging"))
+      stage.current?.setAttribute("data-dragging", "")
     const k =
       pointers.current.size > 1 && g.dist > 0
         ? Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, (g.start.k * m.dist) / g.dist))
@@ -609,13 +651,20 @@ function Canvas({
         onPointerUp(e)
       }}
       className="fixed inset-0 cursor-grab overflow-hidden overscroll-none select-none data-dragging:cursor-grabbing"
-      style={{
-        backgroundImage:
-          "radial-gradient(var(--border) 1.2px, transparent 1.2px)",
-        backgroundSize: "var(--grid, 24px) var(--grid, 24px)",
-        backgroundPosition: "var(--grid-x, 0) var(--grid-y, 0)",
-      }}
     >
+      <div
+        ref={grid}
+        aria-hidden
+        data-slot="page-canvas-grid"
+        // One cell larger than the stage on every side, moved by less than a
+        // cell: panning moves this layer and never paints the dots again.
+        className="pointer-events-none absolute -inset-12 will-change-transform"
+        style={{
+          backgroundImage:
+            "radial-gradient(var(--border) 1.2px, transparent 1.2px)",
+          backgroundSize: "24px 24px",
+        }}
+      />
       <div
         ref={world}
         className={cn(
