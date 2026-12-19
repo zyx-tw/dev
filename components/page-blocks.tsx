@@ -473,6 +473,7 @@ function WholePicture({
   size,
   resolve,
   zoom = false,
+  capped = false,
 }: {
   src: unknown
   alt?: string
@@ -480,6 +481,8 @@ function WholePicture({
   resolve: ResolvePicture
   /** A click opens the picture alone, at its own pixels (SPEC, Pictures 7). */
   zoom?: boolean
+  /** No wider than half its pixels (SPEC, Pictures 3): an `images` block's. */
+  capped?: boolean
 }) {
   const [loaded, setLoaded] = React.useState<Size | undefined>()
   const [open, setOpen] = React.useState(false)
@@ -502,7 +505,8 @@ function WholePicture({
   const known = loaded ?? size
   const tall = known && known.height > TALLEST * known.width
   // Never wider than half its pixels, so it stays sharp (SPEC, Pictures 3).
-  const widest = known ? `min(100%, ${pictureMax(known.width)}px)` : undefined
+  const widest =
+    capped && known ? `min(100%, ${pictureMax(known.width)}px)` : undefined
   const img = (
     // eslint-disable-next-line @next/next/no-img-element
     <img
@@ -647,6 +651,7 @@ function Images({
             size={sizeOf(item)}
             resolve={resolve}
             zoom={zoom}
+            capped
           />
           {opt(item.caption) && (
             <figcaption className="truncate text-caption text-muted-foreground">

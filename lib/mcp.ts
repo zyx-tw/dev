@@ -5,7 +5,12 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
 import { htmlProblems, problems } from "@/lib/check"
-import { checkPictures, refusalError, type ReadPicture } from "@/lib/compare"
+import {
+  checkPictures,
+  newRefusals,
+  refusalError,
+  type ReadPicture,
+} from "@/lib/compare"
 import { askFrames, FRAMES_MAX, markRefused, refusedIn } from "@/lib/embed"
 import { parsePage } from "@/lib/page/parse"
 import { readTree, type Tree } from "@/lib/page/tree"
@@ -44,7 +49,7 @@ Write a page as its tree, JSON:
 - An interactive page (filters, live data, a seat map) is one HTML file on the ui.zyx.tw kit: link https://ui.zyx.tw/kit/v1.css, load https://ui.zyx.tw/kit/v1.js and write controls with Zyx.ui (Select, Button, Tabs, Badge), layout with the kit's utilities. Never hand-write a theme, colors or font sizes: put and write report it. Starter: https://github.com/zyx-tw/ui/blob/main/registry/zyx/kit/README.md. Show it as a canvas page (src: the file) or as a frame block.
 - A diagram's spec is a Diagram v1 spec (nodes, buses, edges, groups): a network map or an architecture diagram. Never hand-write the SVG. Read the rules first: https://github.com/zyx-tw/ui/blob/main/registry/zyx/canvas/SPEC.md
 - draft: true keeps a page off the home map while you work on it.
-- Pictures are sharp and large: capture at 2x density (pw shot does by default), at least 1200 px wide (780 for a phone), and only the part that matters, close up. A comparison page (an images block of 2 or more pictures) holds 1 sentence with the conclusion and 1 short caption under each picture: at most 40 words of text, 30 per caption, no words about how it was captured, and no 2 pictures that look the same. write, edit and put refuse a page that breaks these and store nothing.
+- Pictures are sharp and large: capture at 2x density (pw shot does by default), at least 1200 px wide (780 for a phone), and only the part that matters, close up. A comparison page (an images block of 2 or more pictures) holds 1 sentence with the conclusion and 1 short caption under each picture: at most 40 words of text and 20 per caption, and no 2 pictures that look the same; how it was captured goes in the issue. A report (one text block with 2 or more headings) may hold pictures side by side without these limits. write, edit and put refuse a page that breaks these and store nothing; an edit of an older page is refused only for what it adds.
 - A Markdown image does not load: put pictures in an images block. Pictures are files stored with the page (put them) or https://dev.zyx.tw/ URLs. A video is an MP4 (or WebM) stored with the page in a video block, never wrapped in an HTML frame; the site fills its size and length.
 - A page may also be written as Markdown with kilo blocks (source); it has no edges. The full format: https://github.com/zyx-tw/ui/blob/main/registry/zyx/page/SPEC.md
 
@@ -242,7 +247,7 @@ export function makeServer() {
             throw new StoreError(`There is no page ${args.id}. Write it first.`)
           const value = edited(stored.page, args)
           const result = readTree(value)
-          warnings = await guardPictures(args.id, result.page)
+          warnings = await guardPictures(args.id, result.page, stored.page)
           return { kind: "page.json", body: treeBody(value), result }
         }))!
         const files = await filesOf(args.id)
@@ -547,10 +552,23 @@ function pictureReader(
   }
 }
 
-/** Refuses a page whose pictures break the rules; returns the warnings. */
-async function guardPictures(id: string, page: Tree): Promise<string[]> {
+/**
+ * Refuses a page whose pictures break the rules; returns the warnings. An
+ * edit of a page that was `before` is refused only for what it adds.
+ */
+async function guardPictures(
+  id: string,
+  page: Tree,
+  before?: Tree
+): Promise<string[]> {
   const { refused, warnings } = await checkPictures(page, pictureReader(id))
-  if (refused.length) throw new StoreError(refusalError(refused))
+  const fresh = before
+    ? newRefusals(
+        (await checkPictures(before, pictureReader(id))).refused,
+        refused
+      )
+    : refused
+  if (fresh.length) throw new StoreError(refusalError(fresh))
   return warnings
 }
 
@@ -577,7 +595,10 @@ async function guardPut(id: string, bodies: { name: string; body: Buffer }[]) {
 
 /** The picture rules a stored page breaks, as problems to read. */
 async function pictureProblems(id: string, page: Tree): Promise<string[]> {
-  const { refused, warnings } = await checkPictures(page, pictureReader(id))
+  // Reading stays cheap: no pictures are decoded.
+  const { refused, warnings } = await checkPictures(page, pictureReader(id), {
+    twins: false,
+  })
   return [
     ...refused.map(
       (r) => `${r.message} The next write is refused until this is fixed.`

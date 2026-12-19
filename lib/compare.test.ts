@@ -5,6 +5,7 @@ import {
   checkPictures,
   isComparison,
   isPhone,
+  newRefusals,
   units,
   type ReadPicture,
 } from "@/lib/compare"
@@ -107,6 +108,19 @@ describe("checkPictures", () => {
     expect(refused[0].message).toContain("look the same")
   })
 
+  test("the same picture compressed again is the same", async () => {
+    const picture = await png(1600, 600, { left: 10, top: 10, size: 200 })
+    const files = {
+      "a.png": picture,
+      "b.jpg": await sharp(picture).jpeg({ quality: 50 }).toBuffer(),
+    }
+    const { refused } = await checkPictures(
+      pair("a.png", "b.jpg"),
+      reader(files)
+    )
+    expect(refused.map((r) => r.key)).toEqual(["same:a.png|b.jpg"])
+  })
+
   test("a small real difference is not the same", async () => {
     const files = {
       "a.png": await png(1600, 600, { left: 10, top: 10, size: 40 }),
@@ -119,7 +133,7 @@ describe("checkPictures", () => {
     expect(refused).toEqual([])
   })
 
-  test("too much text, a long caption and capture words are refused", async () => {
+  test("too much text and a long caption are refused, capture words warned", async () => {
     const files = {
       "a.png": await png(1600, 600, { left: 10, top: 10, size: 200 }),
       "b.png": await png(1600, 600),
@@ -131,11 +145,42 @@ describe("checkPictures", () => {
       type: "text",
       md: "截圖：Chromium 390 與 1440 寬。" + "說明很多的字".repeat(20),
     })
-    const { refused } = await checkPictures(page, reader(files))
+    const { refused, warnings } = await checkPictures(page, reader(files))
     const all = refused.map((r) => r.message).join("\n")
     expect(all).toContain("at most 40 words")
     expect(all).toContain("caption")
-    expect(all).toContain("does not go on the page")
+    expect(warnings.join("\n")).toContain("does not go on the page")
+  })
+
+  test("a report with headings may hold pictures side by side", async () => {
+    const files = {
+      "a.png": await png(1600, 600, { left: 10, top: 10, size: 200 }),
+      "b.png": await png(1600, 600),
+    }
+    const page = pair("a.png", "b.png")
+    page.blocks[0] = {
+      type: "text",
+      md: "## Goal\n\n" + "很多的字".repeat(30) + "\n\n## Plan\n\nmore",
+    }
+    expect(isComparison(page)).toBe(false)
+    const { refused } = await checkPictures(page, reader(files))
+    expect(refused).toEqual([])
+  })
+
+  test("an edit is refused only for what it adds", () => {
+    const old = [
+      { message: "small", pictures: ["a.png"], key: "small:a.png" },
+      { message: "text", pictures: [], key: "text", amount: 90 },
+    ]
+    expect(newRefusals(old, old)).toEqual([])
+    expect(
+      newRefusals(old, [{ ...old[1], amount: 95 }]).map((r) => r.key)
+    ).toEqual(["text"])
+    expect(
+      newRefusals(old, [
+        { message: "small", pictures: ["b.png"], key: "small:b.png" },
+      ])
+    ).toHaveLength(1)
   })
 
   test("a whole window on a comparison page is a warning", async () => {
