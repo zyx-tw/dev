@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.2.0](https://github.com/zyx-tw/dev/compare/v0.1.1...v0.2.0) (2026-12-19)
+
+
+### Features
+
+* **mcp:** refuse blurred pictures, look-alike pictures and wordy comparison pages ([#36](https://github.com/zyx-tw/dev/issues/36)) ([a83f83c](https://github.com/zyx-tw/dev/commit/a83f83c4c4e08a8432017eec4145c7eb028099a0))
+
+
+### Bug fixes
+
+* **corners:** keep the top corners fixed over a solid band on pages that scroll ([#34](https://github.com/zyx-tw/dev/issues/34)) ([d2e1201](https://github.com/zyx-tw/dev/commit/d2e1201bbe7280cd06720f7042756cc7327f8362))
+* **corners:** scroll the corners away instead of a fixed edge fade ([#32](https://github.com/zyx-tw/dev/issues/32)) ([2c4d224](https://github.com/zyx-tw/dev/commit/2c4d2241b5a3d0a887ca0ff95a48e4771e22b5cd))
+* **mcp:** a relation map is a report, and a shade apart is not the same picture ([#38](https://github.com/zyx-tw/dev/issues/38)) ([830c6b6](https://github.com/zyx-tw/dev/commit/830c6b638062b43f99100a985054934339a0cf37)), closes [#35](https://github.com/zyx-tw/dev/issues/35)
+
 ## [0.1.1](https://github.com/zyx-tw/dev/compare/v0.1.0...v0.1.1) (2026-12-11)
 
 
