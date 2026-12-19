@@ -90,7 +90,7 @@ export function PageScreen({
     return (
       <>
         <TopCorners
-          fade
+          scrolls
           trail={[...trail, { label: title, href: `/${id}` }, { label: name }]}
         />
         <main
@@ -213,9 +213,9 @@ export function CanvasScreen({
           </div>
         </main>
       )}
-      {/* The top edge veils what passes under the corners, on the canvas too:
-          blocks pan under the trail. */}
-      <TopCorners trail={trail} nav={toggle} fade />
+      {/* The list scrolls the corners away with it. The canvas does not
+          scroll the page, so there they stay at the top all the same. */}
+      <TopCorners trail={trail} nav={toggle} scrolls />
     </>
   )
 }
