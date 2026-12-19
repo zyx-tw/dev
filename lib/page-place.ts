@@ -21,7 +21,6 @@ export const BLOCK_ID = /^[a-z0-9-]{1,64}$/
 
 /** Fixed canvas widths of the blocks that have no width of their own, in px. */
 const WIDTHS: Record<string, number> = {
-  images: 640,
   video: 640,
   diagram: 640,
   frame: 800,
@@ -37,6 +36,44 @@ const BOUNDS: Record<string, [number, number]> = {
   stats: [320, 720],
 }
 const OTHER: [number, number] = [240, 560]
+
+/** A card's padding left and right, and the gap between 2 pictures, in px. */
+const CARD_PAD = 40
+const PICTURE_GAP = 16
+/** The widest an `images` block grows: 2 pictures of 632 px side by side. */
+export const IMAGES_MAX = 1320
+
+/**
+ * How wide a picture shows at most, in CSS px: half its pixels, so it stays
+ * sharp on a 2x screen. A picture under 780 px (an old 1x capture) may show
+ * up to its own size, but never wider than 390.
+ */
+export function pictureMax(width: number): number {
+  return Math.max(Math.round(width / 2), Math.min(width, 390))
+}
+
+/**
+ * An `images` block's width on the canvas: as wide as its pictures show
+ * sharp, 2 to a row, up to IMAGES_MAX. A picture of unknown size takes the
+ * most.
+ */
+export function imagesWidth(block: Block): number {
+  const items = Array.isArray(block.items)
+    ? block.items.filter((i) => i && typeof i === "object").slice(0, 4)
+    : []
+  const cols = items.length > 1 ? 2 : 1
+  const cell = (IMAGES_MAX - CARD_PAD - (cols - 1) * PICTURE_GAP) / cols
+  const widest = Math.max(
+    0,
+    ...items.map((item: Record<string, unknown>) =>
+      typeof item.width === "number" && item.width > 0
+        ? Math.min(cell, pictureMax(item.width))
+        : cell
+    )
+  )
+  const w = Math.ceil(cols * widest + (cols - 1) * PICTURE_GAP + CARD_PAD)
+  return Math.max(320, Math.min(IMAGES_MAX, w))
+}
 
 export type Target =
   /** A block on this page. */
@@ -158,7 +195,9 @@ export function place(page: CanvasPage): Placement {
       id,
       index,
       col: 0,
-      w: int(block.w, 240, 1600) ?? WIDTHS[block.type],
+      w:
+        int(block.w, 240, 1600) ??
+        (block.type === "images" ? imagesWidth(block) : WIDTHS[block.type]),
       min,
       max,
       h,

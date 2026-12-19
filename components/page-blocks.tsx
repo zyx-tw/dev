@@ -21,6 +21,7 @@ import {
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 
+import { pictureMax } from "../lib/page-place"
 import { cn } from "../lib/utils"
 import { Badge } from "./ui/badge"
 import { Button } from "./ui/button"
@@ -195,7 +196,7 @@ export function PageBlock({
     case "text":
       return <Markdown md={str(block.md)} />
     case "images":
-      return <Images items={list(block.items)} resolve={resolve} />
+      return <Images items={list(block.items)} resolve={resolve} zoom={live} />
     case "video":
       return (
         <VideoBlock
@@ -471,13 +472,20 @@ function WholePicture({
   alt,
   size,
   resolve,
+  zoom = false,
+  capped = false,
 }: {
   src: unknown
   alt?: string
   size?: Size
   resolve: ResolvePicture
+  /** A click opens the picture alone, at its own pixels (SPEC, Pictures 7). */
+  zoom?: boolean
+  /** No wider than half its pixels (SPEC, Pictures 3): an `images` block's. */
+  capped?: boolean
 }) {
   const [loaded, setLoaded] = React.useState<Size | undefined>()
+  const [open, setOpen] = React.useState(false)
   const ref = React.useRef<HTMLImageElement>(null)
   const url = typeof src === "string" ? resolve(src) : null
   const settle = React.useCallback(() => {
@@ -496,7 +504,10 @@ function WholePicture({
   // What loaded is the truth; the tree's size only reserves the space first.
   const known = loaded ?? size
   const tall = known && known.height > TALLEST * known.width
-  return (
+  // Never wider than half its pixels, so it stays sharp (SPEC, Pictures 3).
+  const widest =
+    capped && known ? `min(100%, ${pictureMax(known.width)}px)` : undefined
+  const img = (
     // eslint-disable-next-line @next/next/no-img-element
     <img
       ref={ref}
@@ -506,11 +517,12 @@ function WholePicture({
       width={known?.width}
       height={known?.height}
       onLoad={settle}
-      style={
-        tall
+      style={{
+        ...(tall
           ? { width: `${((TALLEST * known.width) / known.height) * 100}%` }
-          : undefined
-      }
+          : {}),
+        maxWidth: widest,
+      }}
       className={cn(
         "h-auto max-w-full rounded-control",
         !tall && "w-full",
@@ -519,14 +531,109 @@ function WholePicture({
       )}
     />
   )
+  if (!zoom || !loaded) return img
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={alt ? `Open ${alt}` : "Open the picture"}
+        onClick={() => setOpen(true)}
+        className="block w-full cursor-zoom-in text-left"
+      >
+        {img}
+      </button>
+      {open && (
+        <ZoomedPicture
+          url={url}
+          alt={alt}
+          size={loaded}
+          onClose={() => setOpen(false)}
+        />
+      )}
+    </>
+  )
+}
+
+/**
+ * One picture alone over the page: whole at first (FIT), or at its own pixels
+ * (1:1), one image pixel to one screen pixel, scrolled. A click on the
+ * picture switches; Escape, CLOSE or a click beside it closes.
+ */
+function ZoomedPicture({
+  url,
+  alt,
+  size,
+  onClose,
+}: {
+  url: string
+  alt?: string
+  size: Size
+  onClose: () => void
+}) {
+  const [actual, setActual] = React.useState(false)
+  // It opens on a click, so it never renders on the server.
+  const [ratio] = React.useState(() => window.devicePixelRatio || 1)
+  React.useEffect(() => {
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose()
+    }
+    window.addEventListener("keydown", key)
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    return () => {
+      window.removeEventListener("keydown", key)
+      document.body.style.overflow = overflow
+    }
+  }, [onClose])
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={alt || "Picture"}
+      data-slot="page-picture-zoom"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+      className={cn(
+        "fixed inset-0 z-50 overflow-auto bg-background",
+        !actual && "grid place-items-center p-(--gutter)"
+      )}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={url}
+        alt={alt ?? ""}
+        onClick={() => setActual((a) => !a)}
+        style={
+          actual
+            ? { width: size.width / ratio, maxWidth: "none" }
+            : { maxHeight: "calc(100svh - 2 * var(--gutter))" }
+        }
+        className={cn(
+          "h-auto",
+          actual ? "cursor-zoom-out" : "max-w-full cursor-zoom-in"
+        )}
+      />
+      <div className="fixed right-(--gutter) bottom-(--gutter) flex gap-4 bg-background/85 text-caption uppercase">
+        <button type="button" onClick={() => setActual((a) => !a)}>
+          {actual ? "FIT" : "1:1"}
+        </button>
+        <button type="button" onClick={onClose}>
+          CLOSE
+        </button>
+      </div>
+    </div>
+  )
 }
 
 function Images({
   items,
   resolve,
+  zoom,
 }: {
   items: Record<string, unknown>[]
   resolve: ResolvePicture
+  zoom: boolean
 }) {
   return (
     <div
@@ -543,9 +650,11 @@ function Images({
             alt={opt(item.alt)}
             size={sizeOf(item)}
             resolve={resolve}
+            zoom={zoom}
+            capped
           />
           {opt(item.caption) && (
-            <figcaption className="text-caption text-muted-foreground">
+            <figcaption className="truncate text-caption text-muted-foreground">
               {opt(item.caption)}
             </figcaption>
           )}

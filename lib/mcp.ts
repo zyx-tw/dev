@@ -1,10 +1,16 @@
-import { readFile, stat } from "node:fs/promises"
+import { lstat, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 
 import { htmlProblems, problems } from "@/lib/check"
+import {
+  checkPictures,
+  newRefusals,
+  refusalError,
+  type ReadPicture,
+} from "@/lib/compare"
 import { askFrames, FRAMES_MAX, markRefused, refusedIn } from "@/lib/embed"
 import { parsePage } from "@/lib/page/parse"
 import { readTree, type Tree } from "@/lib/page/tree"
@@ -43,10 +49,11 @@ Write a page as its tree, JSON:
 - An interactive page (filters, live data, a seat map) is one HTML file on the ui.zyx.tw kit: link https://ui.zyx.tw/kit/v1.css, load https://ui.zyx.tw/kit/v1.js and write controls with Zyx.ui (Select, Button, Tabs, Badge), layout with the kit's utilities. Never hand-write a theme, colors or font sizes: put and write report it. Starter: https://github.com/zyx-tw/ui/blob/main/registry/zyx/kit/README.md. Show it as a canvas page (src: the file) or as a frame block.
 - A diagram's spec is a Diagram v1 spec (nodes, buses, edges, groups): a network map or an architecture diagram. Never hand-write the SVG. Read the rules first: https://github.com/zyx-tw/ui/blob/main/registry/zyx/canvas/SPEC.md
 - draft: true keeps a page off the home map while you work on it.
+- Pictures are sharp and large: capture at 2x density (pw shot does by default), at least 1200 px wide (780 for a phone), and only the part that matters, close up. A comparison page (an images block of 2 or more pictures) holds 1 sentence with the conclusion and 1 short caption under each picture: at most 40 words of text and 20 per caption, and no 2 pictures that look the same; how it was captured goes in the issue. A report (one text block with 2 or more headings) may hold pictures side by side without these limits. write, edit and put refuse a page that breaks these and store nothing; an edit of an older page is refused only for what it adds.
 - A Markdown image does not load: put pictures in an images block. Pictures are files stored with the page (put them) or https://dev.zyx.tw/ URLs. A video is an MP4 (or WebM) stored with the page in a video block, never wrapped in an HTML frame; the site fills its size and length.
 - A page may also be written as Markdown with kilo blocks (source); it has no edges. The full format: https://github.com/zyx-tw/ui/blob/main/registry/zyx/page/SPEC.md
 
-Work loop: put the files a page uses, write the page, read the problems write returns, fix them. Change one block or one edge with edit instead of writing the whole page again. Pick an id that says what the page is, with the date: router-compare-1207.`
+Work loop: put the files a page uses, write the page, read the problems write returns, fix them. A refused write says why and stores nothing. Change one block or one edge with edit instead of writing the whole page again. Pick an id that says what the page is, with the date: router-compare-1207.`
 
 const text = (value: unknown) => ({
   content: [{ type: "text" as const, text: JSON.stringify(value, null, 2) }],
@@ -134,6 +141,7 @@ export function makeServer() {
           : { source: stored.source }),
         files,
         problems: [
+          ...(await pictureProblems(id, stored.page)),
           ...storedProblems(stored, files),
           ...(await storedHtmlProblems(id, files)),
         ],
@@ -145,7 +153,7 @@ export function makeServer() {
     "write",
     {
       description:
-        "Create or replace a page: page (its tree, JSON) or source (Markdown with kilo blocks), not both. It is public at once. The result lists what to fix; the page is stored either way.",
+        "Create or replace a page: page (its tree, JSON) or source (Markdown with kilo blocks), not both. It is public at once. Pictures too small, 2 pictures that look the same, or a comparison page with too much text are refused and nothing is stored; anything else is stored and the result lists what to fix.",
       inputSchema: {
         id,
         page: z
@@ -174,10 +182,12 @@ export function makeServer() {
             "Give page (JSON) or source (Markdown), not both."
           )
         if (page !== undefined) return writeTree(id, page)
+        const parsed = parsePage(source!)
+        const warnings = await guardPictures(id, parsed.page)
         await writeSource(id, "page.md", Buffer.from(source!))
         const files = await filesOf(id)
-        const parsed = parsePage(source!)
         return written(id, [
+          ...warnings,
           ...problems(source!, parsed, files),
           ...(await storedHtmlProblems(id, files)),
           ...(await embedProblems(parsed.page)),
@@ -230,19 +240,19 @@ export function makeServer() {
         draft?: boolean
         entry?: string
       }) => {
+        let warnings: string[] = []
         const parsed = (await updateSource(args.id, async () => {
           const stored = await readStored(args.id)
           if (!stored)
             throw new StoreError(`There is no page ${args.id}. Write it first.`)
           const value = edited(stored.page, args)
-          return {
-            kind: "page.json",
-            body: treeBody(value),
-            result: readTree(value),
-          }
+          const result = readTree(value)
+          warnings = await guardPictures(args.id, result.page, stored.page)
+          return { kind: "page.json", body: treeBody(value), result }
         }))!
         const files = await filesOf(args.id)
         return written(args.id, [
+          ...warnings,
           ...problems(null, parsed, files),
           ...(await storedHtmlProblems(args.id, files)),
           ...(await markFrames(args.id)),
@@ -255,7 +265,7 @@ export function makeServer() {
     "put",
     {
       description:
-        "Store files with a page, as they are: pictures, HTML for canvas and blank pages, data. A binary file is base64 with base64 true. Then write the page that uses them.",
+        "Store files with a page, as they are: pictures, HTML for canvas and blank pages, data. A binary file is base64 with base64 true. Then write the page that uses them. When the page already shows a picture by that name, a picture too small or the same as another is refused and nothing is stored.",
       inputSchema: {
         id,
         files: z
@@ -294,6 +304,7 @@ export function makeServer() {
             throw new StoreError(`${name}: content is not valid base64.`)
           return { name, body: Buffer.from(clean, "base64") }
         })
+        await guardPut(id, bodies)
         await writeFiles(id, bodies)
         const found = bodies.flatMap(({ name, body }) =>
           /\.html?$/.test(name) ? htmlProblems(name, body.toString("utf8")) : []
@@ -346,9 +357,11 @@ function treeBody(value: unknown): Buffer {
 async function writeTree(id: string, value: unknown) {
   const body = treeBody(value)
   const parsed = readTree(value)
+  const warnings = await guardPictures(id, parsed.page)
   await writeSource(id, "page.json", body)
   const files = await filesOf(id)
   return written(id, [
+    ...warnings,
     ...problems(null, parsed, files),
     ...(await storedHtmlProblems(id, files)),
     ...(await markFrames(id)),
@@ -503,4 +516,93 @@ async function storedHtmlProblems(id: string, files: string[]) {
     out.push(...htmlProblems(file, await readFile(path, "utf8")))
   }
   return out
+}
+
+const OWN_PICTURE = /^[a-z0-9-]+\.(png|jpg|jpeg|webp|gif)$/
+const SITE_PICTURE =
+  /^https:\/\/dev\.zyx\.tw\/([a-z0-9-]{1,64})\/([a-z0-9-]+\.(?:png|jpg|jpeg|webp|gif))$/
+
+/** Where a picture of page `id` lives: its page and file name, or null. */
+function pictureAt(id: string, src: string) {
+  const site = SITE_PICTURE.exec(src)
+  if (site) return { page: site[1], file: site[2] }
+  return OWN_PICTURE.test(src) ? { page: id, file: src } : null
+}
+
+/**
+ * Reads the pictures page `id` shows: files about to be put first, then the
+ * plain files stored with a page (its own or another on this site).
+ */
+function pictureReader(
+  id: string,
+  pending: Map<string, Buffer> = new Map()
+): ReadPicture {
+  return async (src) => {
+    const at = pictureAt(id, src)
+    if (!at) return null
+    if (at.page === id && pending.has(at.file)) return pending.get(at.file)!
+    try {
+      const path = join(pageDir(at.page), at.file)
+      const info = await lstat(path)
+      if (!info.isFile() || info.size > 50_000_000) return null
+      return await readFile(path)
+    } catch {
+      return null
+    }
+  }
+}
+
+/**
+ * Refuses a page whose pictures break the rules; returns the warnings. An
+ * edit of a page that was `before` is refused only for what it adds.
+ */
+async function guardPictures(
+  id: string,
+  page: Tree,
+  before?: Tree
+): Promise<string[]> {
+  const { refused, warnings } = await checkPictures(page, pictureReader(id))
+  const fresh = before
+    ? newRefusals(
+        (await checkPictures(before, pictureReader(id))).refused,
+        refused
+      )
+    : refused
+  if (fresh.length) throw new StoreError(refusalError(fresh))
+  return warnings
+}
+
+/**
+ * Refuses a put that would make the page as it is now break the picture
+ * rules: only refusals about the files being put count.
+ */
+async function guardPut(id: string, bodies: { name: string; body: Buffer }[]) {
+  const stored = await readStored(id).catch(() => null)
+  if (!stored) return
+  const pending = new Map(bodies.map(({ name, body }) => [name, body]))
+  const { refused } = await checkPictures(
+    stored.page,
+    pictureReader(id, pending)
+  )
+  const mine = refused.filter((r) =>
+    r.pictures.some((src) => {
+      const at = pictureAt(id, src)
+      return at !== null && at.page === id && pending.has(at.file)
+    })
+  )
+  if (mine.length) throw new StoreError(refusalError(mine))
+}
+
+/** The picture rules a stored page breaks, as problems to read. */
+async function pictureProblems(id: string, page: Tree): Promise<string[]> {
+  // Reading stays cheap: no pictures are decoded.
+  const { refused, warnings } = await checkPictures(page, pictureReader(id), {
+    twins: false,
+  })
+  return [
+    ...refused.map(
+      (r) => `${r.message} The next write is refused until this is fixed.`
+    ),
+    ...warnings,
+  ]
 }
