@@ -21,7 +21,7 @@ export type Refusal = {
 /** The bytes of a picture as the page names it, or null when not stored. */
 export type ReadPicture = (src: string) => Promise<Buffer | null>
 
-type PageLike = { layout?: string; blocks: Block[] }
+type PageLike = { layout?: string; blocks: Block[]; edges?: unknown }
 
 /** Narrowest picture in an `images` block, in px: 2x of a 600 px cell. */
 export const MIN_WIDTH = 1200
@@ -43,10 +43,12 @@ const CAPTURE_WORDS =
   /截圖方法|截圖[:：]|瀏覽器版本|視窗寬|視窗大小|\bviewport\b|\bchromium\b|\bplaywright\b|\bheadless\b|\bpw shot\b|\b(?:ios|safari|chrome) ?\d+(?:\.\d+)+|\b\d{3,4} ?[x×] ?\d{3,4}\b|\b\d{3,4} ?(?:px ?)?寬/i
 
 /**
- * A report: one text block with 2 or more headings, a document (SPEC,
- * "Writing a text-heavy page"). Its pictures may sit side by side.
+ * A report (SPEC, "Writing a text-heavy page"): one document, a text block
+ * with 2 or more headings, or a relation map, blocks joined by edges. Its
+ * pictures may sit side by side.
  */
 export function isReport(page: PageLike): boolean {
+  if (Array.isArray(page.edges) && page.edges.length > 0) return true
   return page.blocks.some(
     (b) =>
       b.type === "text" &&
@@ -133,6 +135,11 @@ function bodyText(page: PageLike): string[] {
 
 /** Pixel differences under this, per channel, are compression noise. */
 const NOISE = 32
+/**
+ * A mean difference per channel at or over this is a change of shade: JPEG
+ * at quality 50 averages about 1.7.
+ */
+const SHADE = 2.5
 /** The most pictures one write decodes to look for twins. */
 const DECODE_MAX = 24
 /** Twins are compared at most this wide, in px: enough for a changed word. */
@@ -140,23 +147,26 @@ const COMPARE_WIDTH = 1024
 
 /**
  * Whether 2 pictures of the same size show the same thing: at most 1 pixel
- * in 10,000 (and at least 64) differs by more than compression noise.
+ * in 10,000 (and at least 64) differs by more than compression noise, and
+ * on average they differ by less than a shade.
  */
 export function samePixels(a: Buffer, b: Buffer, pixels: number): boolean {
   if (a.length !== b.length) return false
   const allowed = Math.max(64, Math.floor(pixels / 10_000))
   let differ = 0
+  let sum = 0
   for (let i = 0; i < a.length; i += 3) {
-    if (
-      Math.abs(a[i] - b[i]) > NOISE ||
-      Math.abs(a[i + 1] - b[i + 1]) > NOISE ||
-      Math.abs(a[i + 2] - b[i + 2]) > NOISE
-    ) {
+    const r = Math.abs(a[i] - b[i])
+    const g = Math.abs(a[i + 1] - b[i + 1])
+    const bl = Math.abs(a[i + 2] - b[i + 2])
+    sum += r + g + bl
+    if (r > NOISE || g > NOISE || bl > NOISE) {
       differ++
       if (differ > allowed) return false
     }
   }
-  return true
+  // A faint change everywhere (a background a shade lighter) is a difference.
+  return sum / a.length < SHADE
 }
 
 async function rgb(bytes: Buffer): Promise<Buffer | null> {

@@ -121,6 +121,23 @@ describe("checkPictures", () => {
     expect(refused.map((r) => r.key)).toEqual(["same:a.png|b.jpg"])
   })
 
+  test("a background a shade lighter is not the same", async () => {
+    const files = {
+      "a.png": await png(1600, 600, { left: 10, top: 10, size: 200 }),
+      "b.png": await sharp(
+        await png(1600, 600, { left: 10, top: 10, size: 200 })
+      )
+        .linear(1, -4)
+        .png()
+        .toBuffer(),
+    }
+    const { refused } = await checkPictures(
+      pair("a.png", "b.png"),
+      reader(files)
+    )
+    expect(refused).toEqual([])
+  })
+
   test("a small real difference is not the same", async () => {
     const files = {
       "a.png": await png(1600, 600, { left: 10, top: 10, size: 40 }),
@@ -165,6 +182,15 @@ describe("checkPictures", () => {
     expect(isComparison(page)).toBe(false)
     const { refused } = await checkPictures(page, reader(files))
     expect(refused).toEqual([])
+  })
+
+  test("a relation map may hold pictures side by side", () => {
+    const page = {
+      ...pair("a.png", "b.png"),
+      edges: [{ from: "b1", to: "b2" }],
+    }
+    page.blocks[0] = { type: "text", md: "很多的字".repeat(30) }
+    expect(isComparison(page)).toBe(false)
   })
 
   test("an edit is refused only for what it adds", () => {
