@@ -346,9 +346,11 @@ function Canvas({
     apply(false)
   }, [apply, bounds])
 
-  // On the entry block: centered across, at 1:1 unless it is wider than the
-  // screen (then as wide as the screen, down to what still reads); centered
-  // down when it fits, else its top under the top corners.
+  // On the entry block: its column centered across (so a wide block under
+  // it, such as a row of pictures, stays on screen), at 1:1 unless the column
+  // is wider than the screen (then as wide as the screen, down to what still
+  // reads); centered down when the column from it down fits, else its top
+  // under the top corners.
   const actual = React.useCallback(
     (focus?: string) => {
       const s = stage.current
@@ -357,14 +359,20 @@ function Canvas({
       if (box) {
         const W = s.clientWidth
         const H = s.clientHeight
-        const k = Math.min(1, Math.max(LEGIBLE, (W - 2 * PAD) / box.w))
+        // The entry block and what follows it in its column.
+        let w = box.w
+        let h = box.h
+        for (const other of boxes!.values())
+          if (other.x === box.x) {
+            w = Math.max(w, other.w)
+            if (other.y >= box.y) h = Math.max(h, other.y + other.h - box.y)
+          }
+        const k = Math.min(1, Math.max(LEGIBLE, (W - 2 * PAD) / w))
         const x =
-          box.w * k <= W - 2 * PAD
-            ? W / 2 - (box.x + box.w / 2) * k
-            : PAD - box.x * k
+          w * k <= W - 2 * PAD ? W / 2 - (box.x + w / 2) * k : PAD - box.x * k
         const y =
-          box.h * k <= H - TOP - PAD
-            ? Math.max(TOP, (H - box.h * k) / 2) - box.y * k
+          h * k <= H - TOP - PAD
+            ? Math.max(TOP, (H - h * k) / 2) - box.y * k
             : TOP - box.y * k
         view.current = { k, x, y }
       } else {
