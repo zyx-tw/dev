@@ -213,9 +213,9 @@ export function CanvasScreen({
           </div>
         </main>
       )}
-      {/* The list scrolls the corners away with it. The canvas does not
-          scroll the page, so there they stay at the top all the same. */}
-      <TopCorners trail={trail} nav={toggle} scrolls />
+      {/* The list scrolls under the corners, so they get a solid band. The
+          canvas does not scroll the page and keeps its top edge clear. */}
+      <TopCorners trail={trail} nav={toggle} scrolls={mode === "list"} />
     </>
   )
 }
