@@ -2,16 +2,18 @@ import { target } from "@/lib/page-place"
 import type { Tree } from "@/lib/page/tree"
 import type { Stored } from "@/lib/pages"
 
-/** Pages with no lines to other pages fill this many columns, newest first. */
-const LOOSE_COLUMNS = 4
+/** The home map fills this many columns, newest first, row by row. */
+const COLUMNS = 4
 
 /**
  * The home map: one card per page that is not a draft, and a line for every
- * edge from one page to another. Linked pages take columns by their lines;
- * the rest fill the columns after them, newest first.
+ * edge from one page to another. Every page keeps its place by updated time,
+ * newest first, linked or not: a line never pins a page ahead of newer ones.
  */
 export function pageMap(pages: Stored[]): Tree {
-  const shown = pages.filter((p) => !p.page.draft)
+  const shown = pages
+    .filter((p) => !p.page.draft)
+    .sort((a, b) => b.updated.getTime() - a.updated.getTime())
   const ids = new Set(shown.map((p) => p.id))
   const edges: { from: string; to: string }[] = []
   const seen = new Set<string>()
@@ -28,36 +30,18 @@ export function pageMap(pages: Stored[]): Tree {
       seen.add(key)
       edges.push({ from: id, to: t.page })
     }
-  const linked = new Set(edges.flatMap((e) => [e.from, e.to]))
-
-  // Linked pages first, sources before their targets, so columns follow lines.
-  const order = [
-    ...shown.filter((p) => linked.has(p.id)),
-    ...shown.filter((p) => !linked.has(p.id)),
-  ]
-  const depth = new Map<string, number>()
-  for (const p of order.filter((p) => linked.has(p.id))) {
-    const into = edges.filter((e) => e.to === p.id).map((e) => e.from)
-    depth.set(
-      p.id,
-      into.length ? Math.max(...into.map((f) => depth.get(f) ?? 0)) + 1 : 0
-    )
-  }
-  const first = linked.size ? Math.max(...depth.values()) + 1 : 0
-  let loose = 0
-
+  // Cards fill the columns row by row, so the
+  // phone list and every column read newest first.
   return {
     v: 1,
     layout: "article",
     title: "Dev",
-    blocks: order.map(({ id, page, updated }) => ({
+    blocks: shown.map(({ id, page, updated }, i) => ({
       type: "card",
       id,
       title: page.title || id,
       subtitle: updated.toISOString().slice(0, 10),
-      col: linked.has(id)
-        ? (depth.get(id) ?? 0)
-        : first + (loose++ % LOOSE_COLUMNS),
+      col: i % COLUMNS,
     })),
     edges,
   }
