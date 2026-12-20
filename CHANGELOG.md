@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.2.0](https://github.com/zyx-tw/dev/compare/v0.1.1...v0.2.0) (2026-12-20)
+
+
+### Features
+
+* **layout:** the zyx.tw frame standard from ui.zyx.tw ([#45](https://github.com/zyx-tw/dev/issues/45)) ([854b69a](https://github.com/zyx-tw/dev/commit/854b69ad90ba9f2e37fb9b08d30eef64abf248b2))
+* **mcp:** refuse blurred pictures, look-alike pictures and wordy comparison pages ([#36](https://github.com/zyx-tw/dev/issues/36)) ([a83f83c](https://github.com/zyx-tw/dev/commit/a83f83c4c4e08a8432017eec4145c7eb028099a0))
+
+
+### Bug fixes
+
+* **corners:** keep the top corners fixed over a solid band on pages that scroll ([#34](https://github.com/zyx-tw/dev/issues/34)) ([d2e1201](https://github.com/zyx-tw/dev/commit/d2e1201bbe7280cd06720f7042756cc7327f8362))
+* **corners:** scroll the corners away instead of a fixed edge fade ([#32](https://github.com/zyx-tw/dev/issues/32)) ([2c4d224](https://github.com/zyx-tw/dev/commit/2c4d2241b5a3d0a887ca0ff95a48e4771e22b5cd))
+* **deps:** upgrade next to 16.5.3 ([#40](https://github.com/zyx-tw/dev/issues/40)) ([b9d5907](https://github.com/zyx-tw/dev/commit/b9d5907e0977ee3192063239a62723ce2e089465))
+* **home:** order every page newest first, linked or not ([#42](https://github.com/zyx-tw/dev/issues/42)) ([80f75a3](https://github.com/zyx-tw/dev/commit/80f75a36347ac75a2d4e149be5310cbc4b03a554))
+* **mcp:** a relation map is a report, and a shade apart is not the same picture ([#38](https://github.com/zyx-tw/dev/issues/38)) ([830c6b6](https://github.com/zyx-tw/dev/commit/830c6b638062b43f99100a985054934339a0cf37)), closes [#35](https://github.com/zyx-tw/dev/issues/35)
+* **page-canvas:** route a forward line that skips columns through gaps ([#44](https://github.com/zyx-tw/dev/issues/44)) ([2164051](https://github.com/zyx-tw/dev/commit/21640510676cf214de38460952af61468b53e4a5))
+* **page-canvas:** route lines back to a left column through gaps ([#43](https://github.com/zyx-tw/dev/issues/43)) ([6aaa7aa](https://github.com/zyx-tw/dev/commit/6aaa7aae74194a1c80a049a79c2a95f231cc3b12))
+
 ## [0.1.1](https://github.com/zyx-tw/dev/compare/v0.1.0...v0.1.1) (2026-12-11)
 
 
