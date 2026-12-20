@@ -219,11 +219,12 @@ function arrange(
 }
 
 /**
- * The line from a block's right side to the target's left side, bent once.
- * A line back to the same column or one on its left leaves through the gap
- * right of the source's column, crosses on a row where no card stands, and
- * comes down the gap right of the target's column, so it never runs through
- * a card.
+ * The line from a block's right side to the target's left side. Its vertical
+ * runs sit in the gaps between columns, and a run across other columns takes
+ * a row where none of their cards stand, so it never runs through a card.
+ * A line back to the same column or one on its left goes around the right
+ * side: out through the gap right of the source's column, down the gap right
+ * of the target's.
  */
 function route(
   a: Box,
@@ -232,18 +233,43 @@ function route(
 ): { d: string; label: [number, number] } {
   const y1 = a.y + Math.min(a.h / 2, 40)
   const y2 = b.y + Math.min(b.h / 2, 40)
-  if (b.x > a.x + a.w) {
-    const x1 = a.x + a.w
-    const x2 = b.x
-    const mx = Math.round((x1 + x2) / 2)
-    return {
-      d: `M${x1} ${y1}H${mx}V${y2}H${x2 - 6}`,
-      label: [mx + 8, (y1 + y2) / 2],
-    }
-  }
   // Cards of one column share their left edge; the gap starts at the widest.
   const right = (c: Box) =>
     Math.max(...all.filter((o) => o.x === c.x).map((o) => o.x + o.w))
+  // The free row nearest both ends among the cards between two gaps.
+  const across = (from: number, to: number) => {
+    const free = (y: number) =>
+      all.every(
+        (o) => o.x + o.w < from || o.x > to || y < o.y - 8 || y > o.y + o.h + 8
+      )
+    // Above every card is always free.
+    let y = Math.min(...all.map((o) => o.y)) - ROW_GAP / 2
+    const cost = (v: number) => Math.abs(v - y1) + Math.abs(v - y2)
+    for (const o of all)
+      for (const v of [y2, y1, o.y - ROW_GAP / 2, o.y + o.h + ROW_GAP / 2])
+        if (free(v) && cost(v) < cost(y)) y = v
+    return y
+  }
+  if (b.x > a.x) {
+    const x1 = a.x + a.w
+    const x2 = b.x
+    // The gap after the source's column and the gap before the target's.
+    const between = all.filter((o) => o.x > a.x && o.x < b.x)
+    const next = Math.min(x2, ...between.map((o) => o.x))
+    const g1 = Math.round((right(a) + next) / 2)
+    if (!between.length)
+      return {
+        d: `M${x1} ${y1}H${g1}V${y2}H${x2 - 6}`,
+        label: [g1 + 8, (y1 + y2) / 2],
+      }
+    const prev = Math.max(...between.map((o) => o.x + o.w))
+    const g2 = Math.round((prev + x2) / 2)
+    const y = across(g1, g2)
+    return {
+      d: `M${x1} ${y1}H${g1}V${y}H${g2}V${y2}H${x2 - 6}`,
+      label: [g2 + 8, (y + y2) / 2],
+    }
+  }
   const xa = right(a) + 32
   if (b.x === a.x)
     return {
@@ -251,17 +277,7 @@ function route(
       label: [xa + 8, (y1 + y2) / 2],
     }
   const xb = right(b) + 32
-  // A row is free when no card between the two gaps stands on it.
-  const free = (y: number) =>
-    all.every(
-      (o) => o.x + o.w < xb || o.x > xa || y < o.y - 8 || y > o.y + o.h + 8
-    )
-  // Above every card is always free.
-  let y = Math.min(...all.map((o) => o.y)) - ROW_GAP / 2
-  const cost = (v: number) => Math.abs(v - y1) + Math.abs(v - y2)
-  for (const o of all)
-    for (const v of [y2, y1, o.y - ROW_GAP / 2, o.y + o.h + ROW_GAP / 2])
-      if (free(v) && cost(v) < cost(y)) y = v
+  const y = across(xb, xa)
   return {
     d: `M${a.x + a.w} ${y1}H${xa}V${y}H${xb}V${y2}H${b.x + b.w + 6}`,
     label: [xa + 8, (y1 + y) / 2],
