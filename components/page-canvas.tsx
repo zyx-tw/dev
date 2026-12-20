@@ -218,8 +218,18 @@ function arrange(
   return boxes
 }
 
-/** The line from a block's right side to the target's left side, bent once. */
-function route(a: Box, b: Box): { d: string; label: [number, number] } {
+/**
+ * The line from a block's right side to the target's left side, bent once.
+ * A line back to the same column or one on its left leaves through the gap
+ * right of the source's column, crosses on a row where no card stands, and
+ * comes down the gap right of the target's column, so it never runs through
+ * a card.
+ */
+function route(
+  a: Box,
+  b: Box,
+  all: Box[]
+): { d: string; label: [number, number] } {
   const y1 = a.y + Math.min(a.h / 2, 40)
   const y2 = b.y + Math.min(b.h / 2, 40)
   if (b.x > a.x + a.w) {
@@ -231,11 +241,30 @@ function route(a: Box, b: Box): { d: string; label: [number, number] } {
       label: [mx + 8, (y1 + y2) / 2],
     }
   }
-  // Back to a column on the left or the same column: around the right side.
-  const x = Math.max(a.x + a.w, b.x + b.w) + 32
+  // Cards of one column share their left edge; the gap starts at the widest.
+  const right = (c: Box) =>
+    Math.max(...all.filter((o) => o.x === c.x).map((o) => o.x + o.w))
+  const xa = right(a) + 32
+  if (b.x === a.x)
+    return {
+      d: `M${a.x + a.w} ${y1}H${xa}V${y2}H${b.x + b.w + 6}`,
+      label: [xa + 8, (y1 + y2) / 2],
+    }
+  const xb = right(b) + 32
+  // A row is free when no card between the two gaps stands on it.
+  const free = (y: number) =>
+    all.every(
+      (o) => o.x + o.w < xb || o.x > xa || y < o.y - 8 || y > o.y + o.h + 8
+    )
+  // Above every card is always free.
+  let y = Math.min(...all.map((o) => o.y)) - ROW_GAP / 2
+  const cost = (v: number) => Math.abs(v - y1) + Math.abs(v - y2)
+  for (const o of all)
+    for (const v of [y2, y1, o.y - ROW_GAP / 2, o.y + o.h + ROW_GAP / 2])
+      if (free(v) && cost(v) < cost(y)) y = v
   return {
-    d: `M${a.x + a.w} ${y1}H${x}V${y2}H${b.x + b.w + 6}`,
-    label: [x + 8, (y1 + y2) / 2],
+    d: `M${a.x + a.w} ${y1}H${xa}V${y}H${xb}V${y2}H${b.x + b.w + 6}`,
+    label: [xa + 8, (y1 + y) / 2],
   }
 }
 
@@ -643,6 +672,7 @@ function Canvas({
   }
 
   const box = (id: string) => boxes?.get(id)
+  const all = React.useMemo(() => [...(boxes?.values() ?? [])], [boxes])
   const ready = boxes !== null
 
   return (
@@ -704,7 +734,7 @@ function Canvas({
               const a = box(e.from)
               const b = box(e.to.kind === "block" ? e.to.id : `stub:${e.raw}`)
               if (!a || !b) return null
-              const r = route(a, b)
+              const r = route(a, b, all)
               return (
                 <g key={i}>
                   <path
