@@ -3,7 +3,12 @@
 import * as React from "react"
 import { useRouter } from "next/navigation"
 
-import { cornerLink, TopCorners, type Crumb } from "@/components/corners"
+import {
+  cornerLink,
+  TopCorners,
+  useColumnUnderCorners,
+  type Crumb,
+} from "@/components/corners"
 import { isFramed, usePoll } from "@/components/live"
 import {
   BlockReader,
@@ -75,6 +80,9 @@ export function PageScreen({
 
   const title = page.title || id
   const trail: Crumb[] = [{ label: "Dev", href: "/" }]
+  // A block's reading page scrolls: a band under the corners only where its
+  // column runs under them; on a wide screen it scrolls under clear corners.
+  const under = useColumnUnderCorners(Boolean(block), block)
 
   // A block that is not on the page (removed, or a mistyped link) shows the
   // page itself.
@@ -90,7 +98,7 @@ export function PageScreen({
     return (
       <>
         <TopCorners
-          scrolls
+          scrolls={under}
           trail={[...trail, { label: title, href: `/${id}` }, { label: name }]}
         />
         <main
