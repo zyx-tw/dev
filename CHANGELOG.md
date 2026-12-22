@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.2.1](https://github.com/zyx-tw/dev/compare/v0.2.0...v0.2.1) (2026-12-22)
+
+
+### Bug fixes
+
+* **files:** let a page read its own JSON and copy text ([#48](https://github.com/zyx-tw/dev/issues/48)) ([8c3a751](https://github.com/zyx-tw/dev/commit/8c3a75149715fb91a768a4ea951f5069f0d1ea89))
+* **layout:** theme-color is the page background ([#46](https://github.com/zyx-tw/dev/issues/46)) ([7bb23d9](https://github.com/zyx-tw/dev/commit/7bb23d9cc6d0afeefe3381df3455cc1e739ee80a))
+
 ## [0.2.0](https://github.com/zyx-tw/dev/compare/v0.1.1...v0.2.0) (2026-12-20)
 
 
