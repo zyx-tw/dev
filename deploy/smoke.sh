@@ -92,6 +92,9 @@ out=$(rpc -H "authorization: Bearer $token" -d '{"jsonrpc":"2.0","id":8,"method"
 grep -q 'does not load the ui.zyx.tw kit' <<<"$out" && grep -q 'sets its own colors or sizes' <<<"$out"
 out=$(rpc -H "authorization: Bearer $token" -d '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"put","arguments":{"id":"smoke-tree","files":[{"name":"kit.html","content":"<link rel=\"stylesheet\" href=\"https://ui.zyx.tw/kit/v1.css\"><script src=\"https://ui.zyx.tw/kit/v1.js\"></script>"}]}}}')
 grep -qF '\"problems\": []' <<<"$out" || { echo "$out"; exit 1; }
+rpc -H "authorization: Bearer $token" -d '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"put","arguments":{"id":"smoke-tree","files":[{"name":"data.json","content":"{}"}]}}}' >/dev/null
+curl -sI "$base/smoke-tree/data.json" | grep -qi '^access-control-allow-origin: \*'
+echo "data.json readable by the page's own HTML"
 echo "html kit check ok"
 # An open page asks whether its HTML changed: a 304 until a put replaces it.
 etag=$(curl -sI "$base/smoke-tree/kit.html" | tr -d '\r' | awk -F': ' 'tolower($1)=="etag"{print $2}')

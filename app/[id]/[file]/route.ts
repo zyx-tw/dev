@@ -66,9 +66,12 @@ export async function GET(
     const info = await stat(path)
     const etag = `"f-${Math.round(info.mtimeMs * 1000).toString(36)}-${info.size.toString(36)}"`
     const cached = { etag, "cache-control": "no-cache" }
-    if (request.headers.get("if-none-match") === etag)
-      return new Response(null, { status: 304, headers: cached })
     const type = TYPES[extname(file)]
+    if (request.headers.get("if-none-match") === etag)
+      return new Response(null, {
+        status: 304,
+        headers: type === "application/json" ? { ...cached, ...cors } : cached,
+      })
     const base = {
       ...cached,
       "content-type": type,
@@ -78,6 +81,9 @@ export async function GET(
       ...(type.startsWith("video/")
         ? { "content-disposition": `inline; filename="${file}"` }
         : {}),
+      // A page's own HTML runs from an opaque origin, so it reads the data
+      // stored beside it only when the response allows any origin.
+      ...(type === "application/json" ? cors : {}),
       // SVG and HTML can run script: both get an opaque origin.
       ...(type.startsWith("text/html") || type.startsWith("image/svg")
         ? { "content-security-policy": `sandbox ${SANDBOX}` }
