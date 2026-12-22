@@ -45,6 +45,7 @@ export function LiveFrame({
       src={`/${id}/${page.src}`}
       title={page.title || id}
       sandbox={sandbox}
+      allow="clipboard-write"
       className="fixed inset-0 size-full border-0"
     />
   )
